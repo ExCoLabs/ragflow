@@ -92,6 +92,87 @@ func TestAgentRunSessionUpdateFailurePreventsSuccessEvents(t *testing.T) {
 	}
 }
 
+func TestPersistAgentRunSessionStatusIsTurnScoped(t *testing.T) {
+	testDB := setupServiceTestDB(t)
+	pushServiceDB(t, testDB)
+	svc := NewAgentService()
+	if err := svc.api4ConversationDAO.Create(t.Context(), testDB, &entity.API4Conversation{
+		ID: "status-session", DialogID: "status-canvas", UserID: "user-1",
+		Message:   json.RawMessage(`[{"role":"user","content":"old question","id":"old"},{"role":"assistant","content":"old answer","id":"old"}]`),
+		Reference: json.RawMessage(`[]`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, status := range []string{"completed", "failed", "running", "unknown"} {
+		if err := svc.persistAgentRunQuestion(t.Context(), "status-canvas", "user-1", "status-session", status, "question", 1); err != nil {
+			t.Fatal(err)
+		}
+		if err := svc.persistAgentRunSession(t.Context(), "status-canvas", "user-1", "status-session", status, "question", "answer", "", nil, nil, nil, true, status); err != nil {
+			t.Fatal(err)
+		}
+		var reply entity.API4ConversationMessage
+		if err := testDB.Where("conversation_id = ? AND message_id = ? AND role = ?", "status-session", status, "assistant").Take(&reply).Error; err != nil {
+			t.Fatal(err)
+		}
+		if reply.Status == nil || *reply.Status != status {
+			t.Fatalf("assistant status = %v, want %s", reply.Status, status)
+		}
+	}
+	var old entity.API4ConversationMessage
+	if err := testDB.Where("conversation_id = ? AND message_id = ? AND role = ?", "status-session", "old", "assistant").Take(&old).Error; err != nil {
+		t.Fatal(err)
+	}
+	if old.Status != nil {
+		t.Fatal("historical unknown reply was reclassified")
+	}
+}
+
+func TestAgentRunPersistsOutcomeStatus(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		answer string
+		status string
+	}{
+		{name: "answer", answer: "final answer", status: "completed"},
+		{name: "empty answer", status: "unknown"},
+		{name: "unpublished canvas", status: "unknown"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			testDB := setupServiceTestDB(t)
+			pushServiceDB(t, testDB)
+			svc := NewAgentService()
+			if err := svc.api4ConversationDAO.Create(t.Context(), testDB, &entity.API4Conversation{
+				ID: "outcome-session", DialogID: "outcome-canvas", UserID: "user-1",
+				Message: json.RawMessage(`[]`), Reference: json.RawMessage(`[]`),
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := svc.persistAgentRunQuestion(t.Context(), "outcome-canvas", "user-1", "outcome-session", "message-1", "question", 1); err != nil {
+				t.Fatal(err)
+			}
+			dsl := map[string]any{"components": map[string]any{
+				"begin_0":   map[string]any{"obj": map[string]any{"component_name": "Begin", "params": map[string]any{}}, "downstream": []any{"message_0"}},
+				"message_0": map[string]any{"obj": map[string]any{"component_name": "Message", "params": map[string]any{"text": tt.answer}}, "upstream": []any{"begin_0"}},
+			}, "path": []any{"begin_0", "message_0"}}
+			if tt.name == "unpublished canvas" {
+				dsl = nil
+			}
+			if _, err := svc.buildRunFunc("outcome-canvas", nil, dsl)(t.Context(), map[string]any{
+				"__session_id__": "outcome-session", "__message_id__": "message-1", "user_id": "user-1", "user_input": "question",
+			}); err != nil {
+				t.Fatal(err)
+			}
+			var reply entity.API4ConversationMessage
+			if err := testDB.Where("conversation_id = ? AND role = ?", "outcome-session", "assistant").Take(&reply).Error; err != nil {
+				t.Fatal(err)
+			}
+			if reply.Status == nil || *reply.Status != tt.status {
+				t.Fatalf("assistant status = %v, want %s", reply.Status, tt.status)
+			}
+		})
+	}
+}
+
 func TestAgentSessionMessageContent(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -141,7 +222,7 @@ func TestPersistAgentRunSessionPreservesThinking(t *testing.T) {
 	if err := svc.persistAgentRunQuestion(t.Context(), "canvas-think", "user-1", "session-think", "msg-think-1", "question", 1); err != nil {
 		t.Fatalf("persist question: %v", err)
 	}
-	if err := svc.persistAgentRunSession(context.Background(), "canvas-think", "user-1", "session-think", "msg-think-1", "question", "final answer", "reasoning trace", map[string]interface{}{}, nil, nil, true); err != nil {
+	if err := svc.persistAgentRunSession(context.Background(), "canvas-think", "user-1", "session-think", "msg-think-1", "question", "final answer", "reasoning trace", map[string]interface{}{}, nil, nil, true, "completed"); err != nil {
 		t.Fatalf("persist: %v", err)
 	}
 
@@ -161,6 +242,13 @@ func TestPersistAgentRunSessionPreservesThinking(t *testing.T) {
 	}
 	if got, _ := messages[1]["content"].(string); got != "<think>reasoning trace</think>final answer" {
 		t.Fatalf("persisted assistant content = %q, want %q", got, "<think>reasoning trace</think>final answer")
+	}
+	var reply entity.API4ConversationMessage
+	if err := testDB.Where("conversation_id = ? AND role = ?", "session-think", "assistant").Take(&reply).Error; err != nil {
+		t.Fatal(err)
+	}
+	if reply.Status == nil || *reply.Status != "completed" {
+		t.Fatalf("assistant status = %v, want completed", reply.Status)
 	}
 	// Both requests must save their questions while the session is busy,
 	// then complete without overwriting either answer or immutable reference.

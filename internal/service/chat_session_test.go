@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"reflect"
 	"strings"
@@ -1158,6 +1159,50 @@ func TestChatCompletionsPassesRequestUserIDToPipeline(t *testing.T) {
 	}
 }
 
+func TestChatCompletionsPersistOnlyCompletedReplies(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		for _, tt := range []struct {
+			name      string
+			result    AsyncChatResult
+			completed bool
+		}{
+			{name: "success", result: AsyncChatResult{Answer: "answer", Final: true}, completed: true},
+			{name: "failure", result: AsyncChatResult{Answer: "**ERROR**: unavailable", Final: true}},
+			{name: "incomplete", result: AsyncChatResult{Answer: "partial"}},
+		} {
+			t.Run(fmt.Sprintf("%s/stream=%t", tt.name, stream), func(t *testing.T) {
+				store := newFakeSessionStore()
+				store.sessions["session-1"] = &entity.ChatSession{
+					ID: "session-1", DialogID: "dialog-1", UserID: strPtr("user-1"),
+					Message: json.RawMessage(`[]`), Reference: json.RawMessage(`[]`),
+				}
+				store.dialogs["dialog-1"] = &entity.Chat{
+					ID: "dialog-1", TenantID: "tenant-owner", LLMID: "chat@factory", LLMSetting: entity.JSONMap{},
+					PromptConfig: entity.JSONMap{"parameters": []interface{}{}},
+				}
+				store.dialogExists["tenant-owner|dialog-1"] = true
+				svc := &ChatSessionService{
+					chatSessionDAO: store, permissionChecker: store,
+					pipeline: &fakePipeline{resultChan: makeResultChan(tt.result)},
+				}
+				if _, err := svc.ChatCompletions(t.Context(), "user-1", "dialog-1", "session-1",
+					[]map[string]interface{}{{"role": "user", "content": "question"}}, "", nil, "", nil, nil, false, stream, make(chan string, 16)); err != nil {
+					t.Fatal(err)
+				}
+				completed := false
+				for _, message := range parseMessages(store.sessions["session-1"].Message) {
+					if message["role"] == "assistant" {
+						completed = message["status"] == "completed"
+					}
+				}
+				if completed != tt.completed {
+					t.Fatalf("persisted completed reply = %t, want %t", completed, tt.completed)
+				}
+			})
+		}
+	}
+}
+
 func TestChatCompletionsStreamFinalCarriesDecoratedReference(t *testing.T) {
 	store := newFakeSessionStore()
 	store.sessions["session-1"] = &entity.ChatSession{
@@ -1277,6 +1322,9 @@ func TestChatCompletionsStreamFinalCarriesDecoratedReference(t *testing.T) {
 		t.Fatalf("final reference total = %v", got)
 	}
 	stored := parseMessages(store.sessions["session-1"].Message)
+	if got := stored[len(stored)-1]["status"]; got != "completed" {
+		t.Fatalf("stored assistant status = %v, want completed", got)
+	}
 	// The stored answer is the FINAL one: its citation is what the reader sees when the
 	// conversation is reopened, and the streamed text never carried it.
 	if got := stored[len(stored)-1]["content"]; got != "<think>checking sources</think>Marigold is a depth-estimation model. [ID:0]" {
@@ -1703,10 +1751,13 @@ func drainResults(events []AsyncChatResult) <-chan AsyncChatResult {
 func TestAccumulateNonStreamAnswer_MetadataFromFinalEventOnly(t *testing.T) {
 	// Intermediate events carry conflicting metadata; the response must
 	// reflect only the final event's values.
-	ans := accumulateNonStreamAnswer(drainResults([]AsyncChatResult{
+	ans, completed := accumulateNonStreamAnswer(drainResults([]AsyncChatResult{
 		{Answer: "partial ", AudioBinary: "intermediate-audio", Prompt: "intermediate-prompt", CreatedAt: 111},
 		{Answer: "answer", Final: true, AudioBinary: "final-audio", Prompt: "final-prompt", CreatedAt: 222},
 	}))
+	if !completed {
+		t.Fatal("final event did not establish completion")
+	}
 	if ans["audio_binary"] != "final-audio" {
 		t.Fatalf("audio_binary=%v, want final-audio", ans["audio_binary"])
 	}
@@ -1724,10 +1775,13 @@ func TestAccumulateNonStreamAnswer_MetadataFromFinalEventOnly(t *testing.T) {
 func TestAccumulateNonStreamAnswer_FinalEventOmitsMetadata(t *testing.T) {
 	// The final event omits metadata; it must be assigned as-is (nil/zero)
 	// rather than leaking values from intermediate events.
-	ans := accumulateNonStreamAnswer(drainResults([]AsyncChatResult{
+	ans, completed := accumulateNonStreamAnswer(drainResults([]AsyncChatResult{
 		{Answer: "partial ", AudioBinary: "intermediate-audio", Prompt: "intermediate-prompt", CreatedAt: 111},
 		{Answer: "full answer", Final: true},
 	}))
+	if !completed {
+		t.Fatal("final event did not establish completion")
+	}
 	if ans["audio_binary"] != nil {
 		t.Fatalf("audio_binary=%v, want nil", ans["audio_binary"])
 	}
@@ -1740,10 +1794,13 @@ func TestAccumulateNonStreamAnswer_FinalEventOmitsMetadata(t *testing.T) {
 }
 
 func TestAccumulateNonStreamAnswer_AccumulatesDeltasUntilFinal(t *testing.T) {
-	ans := accumulateNonStreamAnswer(drainResults([]AsyncChatResult{
+	ans, completed := accumulateNonStreamAnswer(drainResults([]AsyncChatResult{
 		{Answer: "Hello, "},
 		{Answer: "world"},
 	}))
+	if completed {
+		t.Fatal("stream without final event was treated as completed")
+	}
 	if ans["answer"] != "Hello, world" {
 		t.Fatalf("answer=%v, want accumulated deltas", ans["answer"])
 	}

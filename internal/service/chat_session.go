@@ -1451,13 +1451,13 @@ func (s *ChatSessionService) ChatCompletions(
 		wrapper := sseWrapper{Code: 0, Message: "success", Data: true}
 		sendOrCancel(fmt.Sprintf("data:%s\n\n", marshalJSONWithSpaces(wrapper)))
 	} else {
-		ans := accumulateNonStreamAnswer(resultChan)
+		ans, completed := accumulateNonStreamAnswer(resultChan)
 		if session != nil {
 			result := s.structureAnswerWithConv(session, ans, messageID, sessionID, reference)
 			if chatID != "" {
 				result["chat_id"] = chatID
 			}
-			if ctx.Err() == nil && !strings.Contains(stringValue(ans["answer"]), "**ERROR**") {
+			if completed && ctx.Err() == nil && !strings.Contains(stringValue(ans["answer"]), "**ERROR**") {
 				s.updateSessionMessages(ctx, session, s.getSessionMessagesAsSlice(session), reference)
 			}
 			return sanitizeJSONFloats(result).(map[string]interface{}), nil
@@ -1483,14 +1483,16 @@ func (s *ChatSessionService) ChatCompletions(
 // or placeholder metadata; accepting it would mix values from different events
 // into one response. This mirrors the stream path, which reads these fields
 // from result.Final.
-func accumulateNonStreamAnswer(resultChan <-chan AsyncChatResult) map[string]interface{} {
+func accumulateNonStreamAnswer(resultChan <-chan AsyncChatResult) (map[string]interface{}, bool) {
 	var answer strings.Builder
 	var finalRef map[string]interface{}
 	var audioBinary interface{}
 	var prompt string
 	var createdAt float64
+	var completed bool
 	for result := range resultChan {
 		if result.Final {
+			completed = true
 			// The final event carries the complete (decorated) answer;
 			// it replaces any accumulated deltas rather than appending.
 			if result.Answer != "" {
@@ -1519,7 +1521,7 @@ func accumulateNonStreamAnswer(resultChan <-chan AsyncChatResult) map[string]int
 	if createdAt != 0 {
 		ans["created_at"] = createdAt
 	}
-	return ans
+	return ans, completed
 }
 
 // normalizeCompletionMessages uses the full payload only for non-storing model tests.
@@ -1973,6 +1975,11 @@ func (s *ChatSessionService) structureAnswer(session *entity.ChatSession, answer
 }
 
 func (s *ChatSessionService) updateSessionMessages(ctx context.Context, session *entity.ChatSession, messages []map[string]interface{}, reference []interface{}) {
+	if len(messages) == 0 || stringValue(messages[len(messages)-1]["role"]) != "assistant" {
+		return
+	}
+	message := messages[len(messages)-1]
+	message["status"] = "completed"
 	messagesJSON, err := json.Marshal(messages)
 	if err != nil {
 		common.Warn("updateSessionMessages: failed to marshal messages", zap.Error(err))
@@ -1984,10 +1991,6 @@ func (s *ChatSessionService) updateSessionMessages(ctx context.Context, session 
 		return
 	}
 
-	if len(messages) == 0 || stringValue(messages[len(messages)-1]["role"]) != "assistant" {
-		return
-	}
-	message := messages[len(messages)-1]
 	var latestReference map[string]interface{}
 	if len(reference) > 0 {
 		latestReference, _ = reference[len(reference)-1].(map[string]interface{})
