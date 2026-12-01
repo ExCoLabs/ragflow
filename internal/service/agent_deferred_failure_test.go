@@ -300,6 +300,9 @@ func assertPersistedAssistantFailure(t *testing.T, sessionID, agentID, wantText 
 			continue
 		}
 		if content, _ := turn["content"].(string); strings.Contains(content, wantText) {
+			if turn["status"] != "failed" {
+				t.Fatalf("failed assistant status = %v, want failed", turn["status"])
+			}
 			return
 		}
 	}
