@@ -18,6 +18,9 @@ package nlp
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"io"
 	"sync"
 	"time"
 )
@@ -29,6 +32,28 @@ type RetrievalTimings struct {
 	embed  time.Duration
 	search time.Duration
 	rerank time.Duration
+}
+
+func writeRetrievalMetric(output io.Writer, started time.Time, result *RetrievalResult, err error) {
+	metric := struct {
+		Event           string  `json:"event"`
+		Outcome         string  `json:"outcome"`
+		DurationSeconds float64 `json:"duration_s"`
+		ResultCount     int     `json:"result_count"`
+	}{Event: "retrieval_metric", Outcome: "error", DurationSeconds: time.Since(started).Seconds()}
+	switch {
+	case errors.Is(err, context.Canceled):
+		metric.Outcome = "cancelled"
+	case errors.Is(err, context.DeadlineExceeded):
+		metric.Outcome = "timeout"
+	case err == nil && result != nil:
+		metric.ResultCount = len(result.Chunks)
+		metric.Outcome = "success"
+		if metric.ResultCount == 0 {
+			metric.Outcome = "empty"
+		}
+	}
+	_ = json.NewEncoder(output).Encode(metric)
 }
 
 type retrievalTimingsCtxKey struct{}

@@ -17,9 +17,96 @@
 package nlp
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
 	"testing"
 	"time"
+
+	"ragflow/internal/common"
 )
+
+func TestRetrievalEmitsMetadataMetric(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		req     RetrievalRequest
+		outcome string
+	}{
+		{name: "empty", outcome: "empty"},
+		{name: "validation error", req: RetrievalRequest{Question: "PRIVATE_QUESTION", TenantIDs: []string{"PRIVATE_TENANT"}, KbIDs: []string{"PRIVATE_DATASET"}, Page: 2, PageSize: 10, RerankCandidatesCount: new(1)}, outcome: "error"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			output, err := os.CreateTemp(t.TempDir(), "metric")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer output.Close()
+			oldStdout, oldLogger := os.Stdout, common.Logger
+			os.Stdout, common.Logger = output, nil
+			defer func() { os.Stdout, common.Logger = oldStdout, oldLogger }()
+			svc := NewRetrievalService(nil, nil)
+			_, callErr := svc.Retrieval(common.WithSessionID(t.Context(), "PRIVATE_SESSION"), &tt.req)
+			if (callErr != nil) != (tt.outcome == "error") {
+				t.Fatalf("unexpected retrieval error: %v", callErr)
+			}
+			if _, err := output.Seek(0, 0); err != nil {
+				t.Fatal(err)
+			}
+			var metric map[string]any
+			decoder := json.NewDecoder(output)
+			if err := decoder.Decode(&metric); err != nil {
+				t.Fatalf("missing metric: %v", err)
+			}
+			if len(metric) != 4 || metric["event"] != "retrieval_metric" || metric["outcome"] != tt.outcome || metric["result_count"] != float64(0) {
+				t.Fatalf("unexpected metric fields: %v", metric)
+			}
+			if duration, ok := metric["duration_s"].(float64); !ok || duration < 0 {
+				t.Fatalf("invalid duration: %v", metric["duration_s"])
+			}
+			var extra any
+			if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
+				t.Fatalf("extra metric data: %v", err)
+			}
+		})
+	}
+}
+
+func TestRetrievalMetricOutcomesAndPrivacy(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		result  *RetrievalResult
+		err     error
+		outcome string
+		count   int
+	}{
+		{name: "success", result: &RetrievalResult{Chunks: []map[string]interface{}{{"content": "PRIVATE_CONTENT", "doc_id": "PRIVATE_DOCUMENT"}}}, outcome: "success", count: 1},
+		{name: "empty", result: &RetrievalResult{}, outcome: "empty"},
+		{name: "error", err: errors.New("PRIVATE_ERROR token=PRIVATE_TOKEN"), outcome: "error"},
+		{name: "cancelled", err: fmt.Errorf("PRIVATE_CANCEL: %w", context.Canceled), outcome: "cancelled"},
+		{name: "timeout", err: fmt.Errorf("PRIVATE_TIMEOUT: %w", context.DeadlineExceeded), outcome: "timeout"},
+		{name: "panic or missing result", outcome: "error"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var output bytes.Buffer
+			writeRetrievalMetric(&output, time.Now().Add(-time.Second), tt.result, tt.err)
+			if strings.Contains(output.String(), "PRIVATE_") {
+				t.Fatal("sensitive data leaked into metric")
+			}
+			var metric map[string]any
+			if err := json.Unmarshal(output.Bytes(), &metric); err != nil {
+				t.Fatal(err)
+			}
+			if len(metric) != 4 || metric["event"] != "retrieval_metric" || metric["outcome"] != tt.outcome || metric["result_count"] != float64(tt.count) || metric["duration_s"].(float64) < 1 {
+				t.Fatalf("unexpected metric: %v", metric)
+			}
+		})
+	}
+}
 
 func TestRetrievalTimings(t *testing.T) {
 	// No accumulator on the context: every recording site is a no-op.
