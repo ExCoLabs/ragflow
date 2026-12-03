@@ -47,7 +47,12 @@ describe('useListMcpServer', () => {
 
   it('requests all selected MCP metadata on the first page', async () => {
     renderHook(
-      () => useListMcpServer(undefined, true, ['mcp-1', 'mcp-2', 'mcp-3']),
+      () =>
+        useListMcpServer(undefined, true, undefined, [
+          'mcp-1',
+          'mcp-2',
+          'mcp-3',
+        ]),
       { wrapper: Wrapper },
     );
 
@@ -62,9 +67,12 @@ describe('useListMcpServer', () => {
   });
 
   it('keeps the owner tenant on selected metadata requests', async () => {
-    renderHook(() => useListMcpServer('owner-tenant', true, ['shared-mcp']), {
-      wrapper: Wrapper,
-    });
+    renderHook(
+      () => useListMcpServer('owner-tenant', true, undefined, ['shared-mcp']),
+      {
+        wrapper: Wrapper,
+      },
+    );
     await waitFor(() => expect(mockListMcpServers).toHaveBeenCalled());
     expect(mockListMcpServers).toHaveBeenCalledWith({
       keywords: '',
@@ -76,9 +84,12 @@ describe('useListMcpServer', () => {
   });
 
   it('does not fetch selected metadata when disabled', () => {
-    renderHook(() => useListMcpServer('owner-tenant', false, ['shared-mcp']), {
-      wrapper: Wrapper,
-    });
+    renderHook(
+      () => useListMcpServer('owner-tenant', false, undefined, ['shared-mcp']),
+      {
+        wrapper: Wrapper,
+      },
+    );
     expect(mockListMcpServers).not.toHaveBeenCalled();
   });
 

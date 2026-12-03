@@ -53,27 +53,31 @@ export const enum McpApiAction {
   TestMcpServer = 'testMcpServer',
 }
 
-const McpKeys = {
-  list: (
-    keywords: string,
-    page: number,
-    pageSize: number,
-    tenantId?: string,
+export const McpKeys = {
+  all: () => [McpApiAction.ListMcpServer] as const,
+  scoped: (
+    debouncedSearchString: string,
+    tenantId: string | undefined,
+    accessUserId: string | undefined,
+    pagination: { current: number; pageSize: number },
     mcpIds?: string[],
   ) =>
     [
-      McpApiAction.ListMcpServer,
-      keywords,
-      page,
-      pageSize,
-      tenantId,
-      mcpIds,
+      ...McpKeys.all(),
+      {
+        debouncedSearchString,
+        tenantId,
+        accessUserId,
+        ...pagination,
+        mcpIds,
+      },
     ] as const,
 };
 
 export const useListMcpServer = (
   tenantId?: string,
   enabled = true,
+  accessUserId?: string,
   mcpIds: string[] = [],
 ) => {
   const { searchString, setSearchString, handleInputChange } =
@@ -88,29 +92,25 @@ export const useListMcpServer = (
     : pagination.pageSize;
 
   const { data, isFetching: loading } = useQuery<IMcpServerListResponse>({
-    queryKey: McpKeys.list(
+    queryKey: McpKeys.scoped(
       requestKeywords,
-      requestPage,
-      requestPageSize,
       tenantId,
+      accessUserId,
+      { current: requestPage, pageSize: requestPageSize },
       mcpIds,
     ),
     initialData: { total: 0, mcp_servers: [] },
     gcTime: 0,
     enabled,
     queryFn: async () => {
-      const params: IMcpServerListRequestBody = {
+      const { data } = await listMcpServers({
         keywords: requestKeywords,
         page_size: requestPageSize,
         page: requestPage,
-      };
-      if (tenantId) {
-        params.tenant_id = tenantId;
-      }
-      if (mcpIds.length > 0) {
-        params.mcp_ids = mcpIds.join(',');
-      }
-      const { data } = await listMcpServers(params);
+        ...(tenantId ? { tenant_id: tenantId } : {}),
+        ...(accessUserId ? { access_user_id: accessUserId } : {}),
+        ...(mcpIds.length > 0 ? { mcp_ids: mcpIds.join(',') } : {}),
+      });
       return data?.data;
     },
   });
@@ -155,7 +155,7 @@ export const useCreateMcpServer = () => {
         message.success(i18n.t(`message.created`));
 
         queryClient.invalidateQueries({
-          queryKey: [McpApiAction.ListMcpServer],
+          queryKey: McpKeys.all(),
         });
       }
       return data.code;
@@ -179,7 +179,7 @@ export const useUpdateMcpServer = () => {
         message.success(i18n.t(`message.updated`));
 
         queryClient.invalidateQueries({
-          queryKey: [McpApiAction.ListMcpServer],
+          queryKey: McpKeys.all(),
         });
       }
       return data.code;
@@ -207,7 +207,7 @@ export const useDeleteMcpServer = () => {
         message.success(i18n.t(`message.deleted`));
 
         queryClient.invalidateQueries({
-          queryKey: [McpApiAction.ListMcpServer],
+          queryKey: McpKeys.all(),
         });
         markListItemsDeleted(ListDeletionKey.McpServerList);
       }
@@ -232,7 +232,7 @@ export const useImportMcpServer = () => {
         message.success(i18n.t(`message.operated`));
 
         queryClient.invalidateQueries({
-          queryKey: [McpApiAction.ListMcpServer],
+          queryKey: McpKeys.all(),
         });
       }
       return data;

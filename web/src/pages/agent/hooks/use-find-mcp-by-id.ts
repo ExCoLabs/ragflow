@@ -1,11 +1,12 @@
 import { useListMcpServer } from '@/hooks/use-mcp-request';
-import { useOwnerTenantId } from '../context';
+import { useResourceTenantId } from '../context';
 
 export function useFindMcpById(mcpIds: string[] = []) {
-  const ownerTenantId = useOwnerTenantId();
+  const resourceTenantId = useResourceTenantId();
   const { data } = useListMcpServer(
-    ownerTenantId,
-    Boolean(ownerTenantId) || mcpIds.length > 0,
+    resourceTenantId,
+    Boolean(resourceTenantId) || mcpIds.length > 0,
+    undefined,
     mcpIds,
   );
 

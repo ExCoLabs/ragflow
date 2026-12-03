@@ -1,6 +1,6 @@
 import { renderHook } from '@testing-library/react';
 import { useListMcpServer } from '@/hooks/use-mcp-request';
-import { OwnerTenantIdContext } from '../context';
+import { ResourceTenantIdContext } from '../context';
 import { useFindMcpById } from './use-find-mcp-by-id';
 
 jest.mock('@/hooks/use-mcp-request', () => ({
@@ -11,9 +11,9 @@ const mockUseListMcpServer = jest.mocked(useListMcpServer);
 
 function Wrapper({ children }: { children: React.ReactNode }) {
   return (
-    <OwnerTenantIdContext.Provider value="owner-tenant">
+    <ResourceTenantIdContext.Provider value="owner-tenant">
       {children}
-    </OwnerTenantIdContext.Provider>
+    </ResourceTenantIdContext.Provider>
   );
 }
 
@@ -30,9 +30,12 @@ describe('useFindMcpById', () => {
       wrapper: Wrapper,
     });
 
-    expect(mockUseListMcpServer).toHaveBeenCalledWith('owner-tenant', true, [
-      'shared-mcp',
-    ]);
+    expect(mockUseListMcpServer).toHaveBeenCalledWith(
+      'owner-tenant',
+      true,
+      undefined,
+      ['shared-mcp'],
+    );
     expect(result.current.findMcpById('shared-mcp')?.name).toBe('Navigo3');
   });
 });
