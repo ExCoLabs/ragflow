@@ -28,14 +28,14 @@ import (
 	"testing"
 	"time"
 
+	"gorm.io/gorm"
+
 	"ragflow/internal/common"
 	"ragflow/internal/dao"
 	"ragflow/internal/entity"
 	"ragflow/internal/permission"
 	"ragflow/internal/permission/testsupport"
 	"ragflow/internal/utility"
-
-	"gorm.io/gorm"
 )
 
 func TestIsValidMCPServerType(t *testing.T) {
@@ -906,10 +906,15 @@ func TestListMCPServers_IncludesSharedWhenIDsRequested(t *testing.T) {
 	if resp.Total != 1 || len(resp.MCPServers) != 1 {
 		t.Fatalf("expected one server, got total=%d len=%d", resp.Total, len(resp.MCPServers))
 	}
-	// The duplicate requested ID must not produce a second row, and the list
-	// item must not leak stored credentials.
-	if fmt.Sprint(resp.MCPServers[0].Variables) == fmt.Sprint(entity.JSONMap{"authorization_token": "credential"}) {
-		t.Error("list item leaked stored MCP credentials")
+	// The duplicate requested ID must not produce a second row. The owned
+	// listing wins the dedupe, and its credentials must be masked rather than
+	// returned raw.
+	item := resp.MCPServers[0]
+	if got := item.Variables["authorization_token"]; got != maskedMCPSecret {
+		t.Errorf("authorization_token = %v, want the masked value", got)
+	}
+	if item.ReadOnly {
+		t.Error("owned list item must not be marked read-only")
 	}
 }
 

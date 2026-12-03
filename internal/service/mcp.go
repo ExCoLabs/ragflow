@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+
 	"ragflow/internal/common"
 	"ragflow/internal/dao"
 	"ragflow/internal/entity"
@@ -107,6 +108,12 @@ type MCPServerListItem struct {
 	UpdateDate         *string        `json:"update_date"`
 	OperatorPermission int32          `json:"operator_permission,omitempty"`
 	ReadOnly           bool           `json:"read_only,omitempty"`
+
+	// Raw timestamps kept for combined-list ordering: the formatted strings
+	// lose fractional seconds, so sorting on them misorders rows created in
+	// the same second.
+	createTime *time.Time
+	updateTime *time.Time
 }
 
 // ListMCPServersResponse is the response payload for listing MCP servers.
@@ -848,6 +855,9 @@ func (s *MCPService) ListMCPServers(ctx context.Context, requestedTenantID, acce
 			if keywords != "" && !strings.Contains(strings.ToLower(shared.Name), strings.ToLower(keywords)) {
 				continue
 			}
+			if shared.TenantID != tenantID {
+				continue
+			}
 			items = append(items, newMCPServerListItem(shared, "", true))
 			total++
 		}
@@ -871,38 +881,45 @@ func (s *MCPService) ListMCPServers(ctx context.Context, requestedTenantID, acce
 
 // sortMCPServerListItems orders the combined owned+shared list with the same
 // ordering the DAO applies for owned rows: the requested column first, then
-// id ASC as tie-breaker.
+// id ASC as tie-breaker. Time columns compare raw timestamps so sub-second
+// precision survives; orderby=id honors the requested direction itself.
 func sortMCPServerListItems(items []*MCPServerListItem, orderby string, desc bool) {
-	field := func(item *MCPServerListItem) string {
+	compare := func(a, b *MCPServerListItem) int {
 		switch orderby {
-		case "name":
-			return item.Name
-		case "server_type":
-			return item.ServerType
-		case "url":
-			return item.URL
 		case "update_time", "update_date":
-			if item.UpdateDate != nil {
-				return *item.UpdateDate
-			}
+			return compareMCPTimePtr(a.updateTime, b.updateTime)
 		case "create_time", "create_date":
-			if item.CreateDate != nil {
-				return *item.CreateDate
-			}
+			return compareMCPTimePtr(a.createTime, b.createTime)
+		case "server_type":
+			return strings.Compare(a.ServerType, b.ServerType)
+		case "url":
+			return strings.Compare(a.URL, b.URL)
+		case "name":
+			return strings.Compare(a.Name, b.Name)
 		}
-		return item.ID
+		return strings.Compare(a.ID, b.ID)
 	}
 	slices.SortStableFunc(items, func(a, b *MCPServerListItem) int {
-		if orderby != "id" {
-			if c := strings.Compare(field(a), field(b)); c != 0 {
-				if desc {
-					return -c
-				}
-				return c
+		if c := compare(a, b); c != 0 {
+			if desc {
+				return -c
 			}
+			return c
 		}
 		return strings.Compare(a.ID, b.ID)
 	})
+}
+
+func compareMCPTimePtr(a, b *time.Time) int {
+	switch {
+	case a == nil && b == nil:
+		return 0
+	case a == nil:
+		return -1
+	case b == nil:
+		return 1
+	}
+	return a.Compare(*b)
 }
 
 // newMCPServerListItem builds a list item from an MCP server. For shared
@@ -926,6 +943,8 @@ func newMCPServerListItem(server *entity.MCPServer, nickname string, readOnly bo
 		CreateDate:  formatMCPServerDate(server.CreateDate),
 		UpdateDate:  formatMCPServerDate(server.UpdateDate),
 		ReadOnly:    readOnly,
+		createTime:  server.CreateDate,
+		updateTime:  server.UpdateDate,
 	}
 }
 
