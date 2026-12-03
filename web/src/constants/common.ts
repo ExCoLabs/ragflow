@@ -216,11 +216,11 @@ export const ExceptiveType = [
   'md',
   'mdx',
   'txt',
-  'eml',
   'csv',
   'pptx',
   'html',
   'htm',
+  'eml',
   'epub',
   ...Images,
 ];
