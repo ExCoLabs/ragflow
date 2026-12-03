@@ -69,6 +69,7 @@ export const buildReferenceObject = (
       document,
     ]),
   ),
+  metadata_filters: reference?.metadata_filters,
 });
 
 export const generateConversationId = () => {
