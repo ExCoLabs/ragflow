@@ -177,7 +177,8 @@ type RetrievalResult struct {
 // its window to top_k, which is itself capped at 1024.
 const (
 	maxRerankCandidates = 1024
-	maxKNNTopK          = 2048
+	// ES caps knn k at 10000 itself; saved archa agents use top_k 4096.
+	maxKNNTopK          = 10000
 	maxKNNNumCandidates = 10000
 )
 
