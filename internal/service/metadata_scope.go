@@ -109,15 +109,14 @@ func ChunkMetadataConfigForKBIDs(ctx context.Context, kbIDs []string) *common.Ch
 func ApplyMetaDataScope(
 	ctx context.Context,
 	metaDataFilter map[string]interface{},
-	metaData common.MetaData,
 	question string,
 	chatRef *ChatModelRef,
 	baseDocIDs []string,
 	kbIDs []string,
 	chunkMeta *common.ChunkMetadataConfig,
 	manualValueResolver ...ManualValueResolver,
-) *MetaScope {
-	return ApplyMetaDataScopeWithDiagnostics(ctx, metaDataFilter, metaData, question, chatRef, baseDocIDs, kbIDs, chunkMeta, nil, manualValueResolver...)
+) (*MetaScope, error) {
+	return ApplyMetaDataScopeWithDiagnostics(ctx, metaDataFilter, question, chatRef, baseDocIDs, kbIDs, chunkMeta, nil, manualValueResolver...)
 }
 
 // ApplyMetaDataScopeWithDiagnostics is ApplyMetaDataScope that also records
@@ -128,7 +127,6 @@ func ApplyMetaDataScope(
 func ApplyMetaDataScopeWithDiagnostics(
 	ctx context.Context,
 	metaDataFilter map[string]interface{},
-	metaData common.MetaData,
 	question string,
 	chatRef *ChatModelRef,
 	baseDocIDs []string,
@@ -136,13 +134,16 @@ func ApplyMetaDataScopeWithDiagnostics(
 	chunkMeta *common.ChunkMetadataConfig,
 	diagnostics *common.MetadataFilterDiagnostic,
 	manualValueResolver ...ManualValueResolver,
-) *MetaScope {
+) (*MetaScope, error) {
 	if !chunkMeta.Active() {
 		if _, hasBoost := metaDataFilter["boost"].(map[string]interface{}); hasBoost {
 			common.Debug("Metadata boost ignored: chunk metadata is not active on every queried dataset")
 		}
-		docIDs := ApplyMetaDataFilterWithDiagnostics(ctx, metaDataFilter, metaData, question, chatRef, baseDocIDs, kbIDs, diagnostics, manualValueResolver...)
-		return &MetaScope{DocIDs: docIDs}
+		docIDs, err := ApplyMetaDataFilterWithDiagnostics(ctx, metaDataFilter, question, chatRef, baseDocIDs, kbIDs, diagnostics, manualValueResolver...)
+		if err != nil {
+			return nil, err
+		}
+		return &MetaScope{DocIDs: docIDs}, nil
 	}
 
 	scope := &MetaScope{DocIDs: baseDocIDs}
@@ -167,7 +168,7 @@ func ApplyMetaDataScopeWithDiagnostics(
 		record("unsupported", nil, "", 0)
 	}
 	if metaDataFilter == nil {
-		return scope
+		return scope, nil
 	}
 	keys := chunkMeta.Fields
 	boostCfg := common.ParseMetaBoost(metaDataFilter["boost"], keys)
@@ -186,21 +187,26 @@ func ApplyMetaDataScopeWithDiagnostics(
 	// applyHard puts conditions on the chunk fields when possible, on doc ids
 	// otherwise, and records the outcome. It returns false when the
 	// conditions matched no document.
-	applyHard := func(conditions []MetaFilterCondition, logic string) bool {
+	applyHard := func(conditions []MetaFilterCondition, logic string) (bool, error) {
 		maps := metaConditionMaps(conditions)
 		if common.IsChunkFilterable(maps, keys) {
 			chunkScope.Filter = common.NewChunkMetaFilter(maps, logic)
 			common.Debug("Metadata filter applied on chunk fields", zap.Any("filter", chunkScope.Filter))
 			recordOnChunks(conditions, logic)
-			return true
+			return true, nil
 		}
-		scope.DocIDs = constrainDocIDs(baseDocIDs, runDocMetaFilter(ctx, metaData, kbIDs, conditions, logic))
+		matched, err := resolveMetaConditions(ctx, kbIDs, conditions, logic)
+		if err != nil {
+			record("unresolved", conditions, logic, 0)
+			return false, err
+		}
+		scope.DocIDs = constrainDocIDs(baseDocIDs, matched)
 		if len(scope.DocIDs) == 0 {
 			record("no_matches", conditions, logic, 0)
-			return false
+			return false, nil
 		}
 		record("applied", conditions, logic, len(scope.DocIDs))
-		return true
+		return true, nil
 	}
 
 	if filterMethod == "manual" {
@@ -219,7 +225,11 @@ func ApplyMetaDataScopeWithDiagnostics(
 			if logic == "" {
 				logic = "and"
 			}
-			if !applyHard(conditions, logic) {
+			matched, err := applyHard(conditions, logic)
+			if err != nil {
+				return nil, err
+			}
+			if !matched {
 				// The user named these conditions, so no match is the answer.
 				scope.DocIDs = []string{NoMatchDocIDSentinel}
 			}
@@ -230,7 +240,7 @@ func ApplyMetaDataScopeWithDiagnostics(
 
 	llmFilter := filterMethod == "auto" || filterMethod == "semi_auto"
 	if !llmFilter && !boostCfg.UsesLLM() {
-		return scope
+		return scope, nil
 	}
 
 	var filterKeys []string
@@ -276,12 +286,12 @@ func ApplyMetaDataScopeWithDiagnostics(
 	// aggregation, not the result-window limited scan in metaData. An
 	// incomplete one is refused for the boost too: a value the model never
 	// saw cannot be boosted either.
-	space, ok := resolveMetaValueSpace(ctx, kbIDs, metaData)
+	space, ok := resolveMetaValueSpace(ctx, kbIDs)
 	if !ok {
 		if llmFilter {
 			record("not_generated", nil, "", 0)
 		}
-		return scope
+		return scope, nil
 	}
 	offered := space
 	if filterMethod != "auto" && boostCfg.Method != "auto" {
@@ -297,7 +307,7 @@ func ApplyMetaDataScopeWithDiagnostics(
 		if llmFilter {
 			record("not_generated", nil, "", 0)
 		}
-		return scope
+		return scope, nil
 	}
 
 	var promptConstraints map[string]string
@@ -313,7 +323,7 @@ func ApplyMetaDataScopeWithDiagnostics(
 		if llmFilter {
 			record("not_generated", nil, "", 0)
 		}
-		return scope
+		return scope, nil
 	}
 
 	var hard []MetaFilterCondition
@@ -355,15 +365,22 @@ func ApplyMetaDataScopeWithDiagnostics(
 			logic = "and"
 		}
 		if len(hard) > 0 && len(generatedRelaxationKeys(metaDataFilter)) > 0 {
-			scope.DocIDs = generatedMetadataDocIDs(metaDataFilter, &MetaFilterResult{Conditions: hard, Logic: logic}, baseDocIDs,
-				func(conditions []MetaFilterCondition, logic string) []string {
-					return runDocMetaFilter(ctx, metaData, kbIDs, conditions, logic)
+			docIDs, err := generatedMetadataDocIDs(metaDataFilter, &MetaFilterResult{Conditions: hard, Logic: logic}, baseDocIDs,
+				func(conditions []MetaFilterCondition, logic string) ([]string, error) {
+					return resolveMetaConditions(ctx, kbIDs, conditions, logic)
 				}, record, diagnostics)
-			return scope
+			if err != nil {
+				return nil, err
+			}
+			scope.DocIDs = docIDs
+			return scope, nil
 		}
 		matched := false
 		if len(hard) > 0 {
-			matched = applyHard(hard, logic)
+			var err error
+			if matched, err = applyHard(hard, logic); err != nil {
+				return nil, err
+			}
 		} else {
 			record("not_generated", nil, logic, 0)
 		}
@@ -372,21 +389,7 @@ func ApplyMetaDataScopeWithDiagnostics(
 			scope.DocIDs = nil
 		}
 	}
-	return scope
-}
-
-// runDocMetaFilter resolves conditions to document ids: push-down to the doc
-// metadata index when the engine supports it, in-memory otherwise (see
-// ApplyMetaDataFilter).
-func runDocMetaFilter(ctx context.Context, metaData common.MetaData, kbIDs []string, conditions []MetaFilterCondition, logic string) []string {
-	if len(conditions) > 0 && len(kbIDs) > 0 {
-		if docEngine := engine.Get(); docEngine != nil {
-			if ids := docEngine.FilterDocIdsByMetaPushdown(ctx, dao.DB, kbIDs, metaConditionMaps(conditions), logic); ids != nil {
-				return ids
-			}
-		}
-	}
-	return ApplyMetaFilter(metaData, conditions, logic)
+	return scope, nil
 }
 
 func metaConditionMaps(conditions []MetaFilterCondition) []map[string]interface{} {

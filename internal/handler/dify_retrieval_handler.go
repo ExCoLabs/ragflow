@@ -57,7 +57,7 @@ type ModelCreator interface {
 
 // MetadataServiceIface abstracts MetadataService for the Dify handler.
 type MetadataServiceIface interface {
-	GetFlattedMetaByKBs(ctx context.Context, kbIDs []string) (common.MetaData, error)
+	ResolveFilterDocIDs(ctx context.Context, kbIDs []string, filters []map[string]any, logic string) ([]string, error)
 	SearchMetadataByKBs(ctx context.Context, kbIDs []string, size int) (*service.SearchMetadataResponse, error)
 	LabelQuestion(ctx context.Context, question string, kbs []*entity.Knowledgebase) map[string]float64
 }
@@ -296,9 +296,16 @@ func (h *DifyRetrievalHandler) Retrieval(c *gin.Context) {
 			}
 		}
 		if chunkMeta == nil {
-			if metas, metaErr := h.metadataSvc.GetFlattedMetaByKBs(ctx, []string{req.KnowledgeID}); metaErr == nil {
-				docIDs = append(docIDs, service.ApplyMetaFilter(metas, conditions, logic)...)
+			maps := make([]map[string]interface{}, 0, len(conditions))
+			for _, c := range conditions {
+				maps = append(maps, map[string]interface{}{"key": c.Key, "op": c.Op, "value": c.Value})
 			}
+			matched, metaErr := h.metadataSvc.ResolveFilterDocIDs(ctx, []string{req.KnowledgeID}, maps, logic)
+			if metaErr != nil {
+				common.Respond(c, http.StatusBadRequest, common.CodeArgumentError, nil, fmt.Sprintf("metadata_condition: %v", metaErr))
+				return
+			}
+			docIDs = append(docIDs, matched...)
 			if len(docIDs) == 0 {
 				docIDs = []string{service.NoMatchDocIDSentinel}
 			}

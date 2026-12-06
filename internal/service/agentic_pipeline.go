@@ -219,7 +219,11 @@ func (s *ChatPipelineService) agenticRag(
 					zap.Bool("flipped", flipped), zap.Error(err))
 			}
 		}
-		docIDs, _ := s.chatMetadataScope(runCtx, chat, lastUserQuestion(messages), chain[0], nil, chatDatasetIDs(chat), nil)
+		docIDs, _, scopeErr := s.chatMetadataScope(runCtx, chat, lastUserQuestion(messages), chain[0], nil, chatDatasetIDs(chat), nil)
+		if scopeErr != nil {
+			emitResult(AsyncChatResult{Answer: fmt.Sprintf("**ERROR**: %s", scopeErr.Error()), Final: true})
+			return
+		}
 		modelType := "chat"
 		if info := chain[0].Info(); info != nil && entity.ModelTypeFromStrings(info.ModelTypes).Has(entity.ModelTypeImage2Text) {
 			modelType = "image2text"

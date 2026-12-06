@@ -297,7 +297,7 @@ func TestMetaValueSpace_TypedValuesFromSource(t *testing.T) {
 		metaDoc(t, "doc-2", "kb-1", `{"author": ["Ann", "Bob"], "price": "1234567", "nested": {"x": 1}, "pairs": [["a", "b"]], "gone": null}`),
 	}}
 
-	space, err := newMetaValuesEngine(t, fake).MetaValueSpace(t.Context(), "tenant-1", []string{"kb-1"})
+	space, err := newMetaValuesEngine(t, fake).MetaValueSpace(t.Context(), "tenant-1", []string{"kb-1"}, nil)
 	if err != nil {
 		t.Fatalf("MetaValueSpace: %v", err)
 	}
@@ -330,7 +330,7 @@ func TestMetaValueSpace_ScopedToTheKnowledgeBases(t *testing.T) {
 		metaDoc(t, "doc-3", "kb-3", `{"author": "Eve"}`),
 	}}
 
-	space, err := newMetaValuesEngine(t, fake).MetaValueSpace(t.Context(), "tenant-1", []string{"kb-1", "kb-2"})
+	space, err := newMetaValuesEngine(t, fake).MetaValueSpace(t.Context(), "tenant-1", []string{"kb-1", "kb-2"}, nil)
 	if err != nil {
 		t.Fatalf("MetaValueSpace: %v", err)
 	}
@@ -350,7 +350,7 @@ func TestMetaValueSpace_PagesPastOnePage(t *testing.T) {
 		metaDoc(t, "doc-1", "kb-1", `{"project": [`+strings.Join(values, ",")+`]}`),
 	}}
 
-	space, err := newMetaValuesEngine(t, fake).MetaValueSpace(t.Context(), "tenant-1", []string{"kb-1"})
+	space, err := newMetaValuesEngine(t, fake).MetaValueSpace(t.Context(), "tenant-1", []string{"kb-1"}, nil)
 	if err != nil {
 		t.Fatalf("MetaValueSpace: %v", err)
 	}
@@ -374,7 +374,7 @@ func TestMetaValueSpace_RefusesPartialAnswers(t *testing.T) {
 			fake := &fakeMetaES{docs: []fakeMetaDoc{metaDoc(t, "doc-1", "kb-1", `{"author": "Ann"}`)}}
 			inject(fake)
 
-			_, err := newMetaValuesEngine(t, fake).MetaValueSpace(t.Context(), "tenant-1", []string{"kb-1"})
+			_, err := newMetaValuesEngine(t, fake).MetaValueSpace(t.Context(), "tenant-1", []string{"kb-1"}, nil)
 			if !errors.Is(err, types.ErrMetaValueSpaceIncomplete) {
 				t.Fatalf("err = %v, want ErrMetaValueSpaceIncomplete", err)
 			}
@@ -385,7 +385,7 @@ func TestMetaValueSpace_RefusesPartialAnswers(t *testing.T) {
 func TestMetaValueSpace_MissingIndexIsEmpty(t *testing.T) {
 	fake := &fakeMetaES{noIndex: true}
 
-	space, err := newMetaValuesEngine(t, fake).MetaValueSpace(t.Context(), "tenant-1", []string{"kb-1"})
+	space, err := newMetaValuesEngine(t, fake).MetaValueSpace(t.Context(), "tenant-1", []string{"kb-1"}, nil)
 	if err != nil {
 		t.Fatalf("MetaValueSpace: %v", err)
 	}

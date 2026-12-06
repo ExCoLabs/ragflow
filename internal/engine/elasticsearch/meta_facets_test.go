@@ -49,7 +49,7 @@ func TestMetaFacets_CountsDocumentsInScope(t *testing.T) {
 		metaDoc(t, "doc-5", "kb-2", `{"author": "Eve"}`),
 	}}
 
-	facets, carrying, err := newMetaValuesEngine(t, fake).MetaFacets(t.Context(), "tenant-1", "kb-1", []string{"doc-1", "doc-2", "doc-3", "doc-4", "doc-5"})
+	facets, carrying, err := newMetaValuesEngine(t, fake).MetaFacets(t.Context(), "tenant-1", "kb-1", []string{"doc-1", "doc-2", "doc-3", "doc-4", "doc-5"}, nil)
 	if err != nil {
 		t.Fatalf("MetaFacets: %v", err)
 	}
@@ -87,7 +87,7 @@ func TestMetaFacets_BatchesTheIDScope(t *testing.T) {
 		}
 	}
 
-	facets, carrying, err := newMetaValuesEngine(t, fake).MetaFacets(t.Context(), "tenant-1", "kb-1", docIDs)
+	facets, carrying, err := newMetaValuesEngine(t, fake).MetaFacets(t.Context(), "tenant-1", "kb-1", docIDs, nil)
 	if err != nil {
 		t.Fatalf("MetaFacets: %v", err)
 	}
@@ -107,7 +107,7 @@ func TestMetaFacets_BatchesTheIDScope(t *testing.T) {
 func TestMetaFacets_RefusesPartialAnswers(t *testing.T) {
 	fake := &fakeMetaES{docs: []fakeMetaDoc{metaDoc(t, "doc-1", "kb-1", `{"author": "Ann"}`)}, failedShards: 1}
 
-	_, _, err := newMetaValuesEngine(t, fake).MetaFacets(t.Context(), "tenant-1", "kb-1", []string{"doc-1"})
+	_, _, err := newMetaValuesEngine(t, fake).MetaFacets(t.Context(), "tenant-1", "kb-1", []string{"doc-1"}, nil)
 	if !errors.Is(err, types.ErrMetaValueSpaceIncomplete) {
 		t.Fatalf("err = %v, want ErrMetaValueSpaceIncomplete", err)
 	}
@@ -117,14 +117,31 @@ func TestMetaFacets_NothingToCount(t *testing.T) {
 	fake := &fakeMetaES{docs: []fakeMetaDoc{metaDoc(t, "doc-1", "kb-1", `{"author": "Ann"}`)}}
 	eng := newMetaValuesEngine(t, fake)
 
-	facets, carrying, err := eng.MetaFacets(t.Context(), "tenant-1", "kb-1", nil)
+	facets, carrying, err := eng.MetaFacets(t.Context(), "tenant-1", "kb-1", nil, nil)
 	if err != nil || len(facets) != 0 || carrying != 0 || fake.searches != 0 {
 		t.Errorf("no ids: got %v, %d, %v after %d searches; want nothing and no search", facets, carrying, err, fake.searches)
 	}
 
 	fake.noIndex = true
-	facets, carrying, err = eng.MetaFacets(t.Context(), "tenant-1", "kb-1", []string{"doc-1"})
+	facets, carrying, err = eng.MetaFacets(t.Context(), "tenant-1", "kb-1", []string{"doc-1"}, nil)
 	if err != nil || len(facets) != 0 || carrying != 0 || fake.searches != 0 {
 		t.Errorf("no index: got %v, %d, %v after %d searches; want nothing and no search", facets, carrying, err, fake.searches)
+	}
+}
+
+// Keys a dataset declares listed=false are skipped like the file list's own.
+func TestMetaFacets_SkipsUnlistedKeys(t *testing.T) {
+	fake := &fakeMetaES{docs: []fakeMetaDoc{
+		metaDoc(t, "doc-1", "kb-1", `{"author": "Ann", "path": "A/b.pdf"}`),
+	}}
+	facets, _, err := newMetaValuesEngine(t, fake).MetaFacets(t.Context(), "tenant-1", "kb-1", []string{"doc-1"}, []string{"path"})
+	if err != nil {
+		t.Fatalf("MetaFacets: %v", err)
+	}
+	if got := facetCounts(facets); !reflect.DeepEqual(got, map[string]int64{"author=string:Ann": 1}) {
+		t.Fatalf("facets = %v", got)
+	}
+	if want := []string{"id", "kb_id", "path"}; !reflect.DeepEqual(fake.skipParams[0], want) {
+		t.Fatalf("skip = %v, want %v", fake.skipParams[0], want)
 	}
 }

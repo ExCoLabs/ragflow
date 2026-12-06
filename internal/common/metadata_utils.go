@@ -19,6 +19,7 @@ package common
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -457,6 +458,21 @@ type MetadataFieldDef struct {
 	Type        string   `json:"type,omitempty"`
 	Description string   `json:"description,omitempty"`
 	Enum        []string `json:"enum,omitempty"`
+	// Listed=false keeps the key out of every value listing (file list facets,
+	// filter value spaces): a free-text key such as a source path has a value
+	// per document. It stays filterable.
+	Listed *bool `json:"listed,omitempty"`
+}
+
+// UnlistedMetadataKeys returns the keys of fields declared with listed=false.
+func UnlistedMetadataKeys(fields []MetadataFieldDef) []string {
+	var keys []string
+	for _, field := range fields {
+		if field.Listed != nil && !*field.Listed && !slices.Contains(keys, field.Key) {
+			keys = append(keys, field.Key)
+		}
+	}
+	return keys
 }
 
 // Turn2JSONSchema converts a metadata field list into a JSON-Schema object,
@@ -586,6 +602,9 @@ func MetadataFieldDefsFromRaw(value any) []MetadataFieldDef {
 		}
 		if d, ok := m["description"].(string); ok {
 			def.Description = d
+		}
+		if listed, ok := m["listed"].(bool); ok {
+			def.Listed = &listed
 		}
 		if e, ok := m["enum"].([]any); ok {
 			for _, ev := range e {

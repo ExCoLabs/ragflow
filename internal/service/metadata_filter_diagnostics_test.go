@@ -64,13 +64,8 @@ var diagnosticsTestMeta = common.MetaData{
 func applyWithDiagnostics(t *testing.T, filter map[string]interface{}, chatModel *modelModule.ChatModel, resolver ...ManualValueResolver) ([]string, common.MetadataFilterDiagnostic) {
 	t.Helper()
 	var diagnostic common.MetadataFilterDiagnostic
-	var chatRef *ChatModelRef
-	if chatModel != nil {
-		chatRef = &ChatModelRef{Model: chatModel}
-	}
-	docIDs := ApplyMetaDataFilterWithDiagnostics(
-		context.Background(), filter, diagnosticsTestMeta, "question", chatRef, nil, nil, &diagnostic, resolver...,
-	)
+	useMetaIndex(t, diagnosticsTestMeta)
+	docIDs := mustApplyMetaDataFilterWithDiagnostics(t, context.Background(), filter, "question", chatModel, nil, testKBIDs, &diagnostic, resolver...)
 	return docIDs, diagnostic
 }
 

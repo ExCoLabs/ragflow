@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -238,7 +239,7 @@ func (e *Engine) searchMetaValues(ctx context.Context, indexName string, body ma
 //
 // Returns types.ErrMetaValueSpaceIncomplete when the cluster answers with
 // partial results.
-func (e *Engine) MetaValueSpace(ctx context.Context, tenantID string, kbIDs []string) (map[string][]interface{}, error) {
+func (e *Engine) MetaValueSpace(ctx context.Context, tenantID string, kbIDs, skipKeys []string) (map[string][]interface{}, error) {
 	if tenantID == "" {
 		return nil, fmt.Errorf("tenantID cannot be empty")
 	}
@@ -263,7 +264,7 @@ func (e *Engine) MetaValueSpace(ctx context.Context, tenantID string, kbIDs []st
 			},
 		},
 	}
-	_, err = e.walkMetaValues(ctx, indexName, query, nil, func(key string, value interface{}, _ int64) {
+	_, err = e.walkMetaValues(ctx, indexName, query, skipKeys, func(key string, value interface{}, _ int64) {
 		space[key] = append(space[key], value)
 	})
 	if err != nil {
@@ -278,7 +279,7 @@ func (e *Engine) MetaValueSpace(ctx context.Context, tenantID string, kbIDs []st
 //
 // Without docIDs the rows are scoped by kb_id alone, so a row whose document is
 // gone still counts.
-func (e *Engine) MetaValueCounts(ctx context.Context, tenantID string, kbIDs, docIDs []string) ([]types.MetaValueCount, error) {
+func (e *Engine) MetaValueCounts(ctx context.Context, tenantID string, kbIDs, docIDs, skipKeys []string) ([]types.MetaValueCount, error) {
 	if tenantID == "" {
 		return nil, fmt.Errorf("tenantID cannot be empty")
 	}
@@ -302,7 +303,7 @@ func (e *Engine) MetaValueCounts(ctx context.Context, tenantID string, kbIDs, do
 	var order []valueKey
 	walk := func(filters []interface{}) error {
 		query := map[string]interface{}{"bool": map[string]interface{}{"filter": filters}}
-		_, err := e.walkMetaValues(ctx, indexName, query, metaFacetSkipKeys, func(key string, value interface{}, docs int64) {
+		_, err := e.walkMetaValues(ctx, indexName, query, append(slices.Clone(metaFacetSkipKeys), skipKeys...), func(key string, value interface{}, docs int64) {
 			k := valueKey{key: key, value: value}
 			if _, seen := counts[k]; !seen {
 				order = append(order, k)

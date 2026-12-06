@@ -19,6 +19,7 @@ package elasticsearch
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"ragflow/internal/engine/types"
 )
@@ -41,7 +42,7 @@ var metaFacetSkipKeys = []string{"id", "kb_id"}
 // Values come from walkMetaValues, so they are read from _source like the
 // file list's scan reads them. Returns types.ErrMetaValueSpaceIncomplete when
 // the cluster answers with partial results.
-func (e *Engine) MetaFacets(ctx context.Context, tenantID, kbID string, docIDs []string) ([]types.MetaValueCount, int64, error) {
+func (e *Engine) MetaFacets(ctx context.Context, tenantID, kbID string, docIDs, skipKeys []string) ([]types.MetaValueCount, int64, error) {
 	if tenantID == "" {
 		return nil, 0, fmt.Errorf("tenantID cannot be empty")
 	}
@@ -75,7 +76,7 @@ func (e *Engine) MetaFacets(ctx context.Context, tenantID, kbID string, docIDs [
 				},
 			},
 		}
-		n, err := e.walkMetaValues(ctx, indexName, query, metaFacetSkipKeys, func(key string, value interface{}, docs int64) {
+		n, err := e.walkMetaValues(ctx, indexName, query, append(slices.Clone(metaFacetSkipKeys), skipKeys...), func(key string, value interface{}, docs int64) {
 			k := valueKey{key: key, value: value}
 			if _, seen := counts[k]; !seen {
 				order = append(order, k)

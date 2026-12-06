@@ -106,8 +106,7 @@ type metadataScopeResolver interface {
 }
 
 // pushdownScopeResolver is the optional enhancer surface that resolves a
-// manual filter through the metadata index before falling back to
-// FilterDocuments. Only explicit-filter tools use it.
+// manual filter on the doc metadata index alone.
 type pushdownScopeResolver interface {
 	PushdownDocuments(ctx context.Context, filter map[string]any, baseDocIDs, kbIDs []string) ([]string, error)
 }
@@ -467,7 +466,7 @@ func withModelConditions(filter map[string]any, conditions []map[string]any) map
 // conditions already ANDed in) to its documents.
 func (a *NLPRetrievalAdapter) resolveAttemptScope(ctx context.Context, req RetrievalRequest, filter map[string]any, base, kbIDs []string) ([]string, error) {
 	start := time.Now()
-	ids, err := a.resolveScope(ctx, filter, base, kbIDs, "request", req.Explicit != nil)
+	ids, err := a.resolveHardScope(ctx, filter, base, kbIDs, "request")
 	req.Explicit.TraceScope(start, len(ids))
 	return ids, err
 }

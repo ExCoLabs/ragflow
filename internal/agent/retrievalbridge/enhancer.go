@@ -71,23 +71,18 @@ func (e *Enhancer) FilterDocuments(
 	kbIDs []string,
 	diagnostics *common.MetadataFilterDiagnostic,
 ) ([]string, error) {
-	if e == nil || e.metadataSvc == nil {
-		return nil, fmt.Errorf("metadata service is not configured")
-	}
-	metadata, err := e.metadataSvc.GetFlattedMetaByKBs(ctx, kbIDs)
-	if err != nil {
-		return nil, err
-	}
-	docIDs := service.ApplyMetaDataFilterWithDiagnostics(
+	docIDs, err := service.ApplyMetaDataFilterWithDiagnostics(
 		ctx,
 		filter,
-		metadata,
 		query,
 		&service.ChatModelRef{TenantID: tenantID, Model: chatModel},
 		baseDocIDs,
 		kbIDs,
 		diagnostics,
 	)
+	if err != nil {
+		return nil, err
+	}
 	// nil means the metadata could not narrow the search -- an auto/semi_auto
 	// filter that produced no conditions, or one refused because the value space
 	// did not fit the model's context. The scope the caller already asked for
@@ -112,9 +107,6 @@ func (e *Enhancer) ScopeDocuments(
 	kbs []*entity.Knowledgebase,
 	diagnostics *common.MetadataFilterDiagnostic,
 ) ([]string, *common.ChunkMetaScope, error) {
-	if e == nil || e.metadataSvc == nil {
-		return nil, nil, fmt.Errorf("metadata service is not configured")
-	}
 	kbIDs := make([]string, 0, len(kbs))
 	tenantID := ""
 	for _, kb := range kbs {
@@ -123,14 +115,9 @@ func (e *Enhancer) ScopeDocuments(
 			tenantID = kb.TenantID
 		}
 	}
-	metadata, err := e.metadataSvc.GetFlattedMetaByKBs(ctx, kbIDs)
-	if err != nil {
-		return nil, nil, err
-	}
-	scope := service.ApplyMetaDataScopeWithDiagnostics(
+	scope, err := service.ApplyMetaDataScopeWithDiagnostics(
 		ctx,
 		filter,
-		metadata,
 		query,
 		&service.ChatModelRef{TenantID: tenantID, Model: chatModel},
 		baseDocIDs,
@@ -138,6 +125,9 @@ func (e *Enhancer) ScopeDocuments(
 		service.ChunkMetadataConfigForKBs(kbs),
 		diagnostics,
 	)
+	if err != nil {
+		return nil, nil, err
+	}
 	// nil: no metadata narrowing, keep the caller's scope (see FilterDocuments).
 	if scope.DocIDs == nil {
 		return baseDocIDs, scope.ChunkMeta, nil
@@ -151,9 +141,7 @@ func (e *Enhancer) ChunkMetadataConfig(kbs []*entity.Knowledgebase) *common.Chun
 	return service.ChunkMetadataConfigForKBs(kbs)
 }
 
-// PushdownDocuments resolves a manual filter like FilterDocuments, but asks the
-// metadata index first and reads the flattened metadata (the size-capped scan
-// FilterDocuments always pays for) only when the push-down cannot answer. No
+// PushdownDocuments resolves a manual filter on the doc metadata index. No
 // match is an empty result, never the no-match sentinel.
 func (e *Enhancer) PushdownDocuments(
 	ctx context.Context,
@@ -161,52 +149,25 @@ func (e *Enhancer) PushdownDocuments(
 	baseDocIDs []string,
 	kbIDs []string,
 ) ([]string, error) {
-	if e == nil || e.metadataSvc == nil {
-		return nil, fmt.Errorf("metadata service is not configured")
-	}
 	manual, _ := filter["manual"].([]any)
 	conditions := make([]map[string]any, 0, len(manual))
 	for _, item := range manual {
 		if condition, ok := item.(map[string]any); ok {
-			conditions = append(conditions, pushdownCondition(condition))
+			conditions = append(conditions, condition)
 		}
 	}
 	logic, _ := filter["logic"].(string)
 	if logic == "" {
 		logic = "and"
 	}
-	if ids, ok := e.metadataSvc.FilterDocIDsByMetaPushdown(ctx, kbIDs, conditions, logic); ok {
-		return service.ConstrainDocIDs(baseDocIDs, ids), nil
+	if e == nil || e.metadataSvc == nil {
+		return nil, fmt.Errorf("metadata service is not configured")
 	}
-	ids, err := e.FilterDocuments(ctx, filter, "", "", nil, baseDocIDs, kbIDs, nil)
+	ids, err := e.metadataSvc.ResolveFilterDocIDs(ctx, kbIDs, conditions, logic)
 	if err != nil {
 		return nil, err
 	}
-	if len(ids) == 1 && ids[0] == service.NoMatchDocIDSentinel {
-		return nil, nil
-	}
-	return ids, nil
-}
-
-// pushdownCondition reshapes one condition so the ES translation keeps its
-// values as strings: "=" coerces a scalar literal-eval style ("2018_055" is
-// read as the number 2018055 and matches nothing), and a []string "in" value is
-// encoded as a nested array ES rejects. A one-value "in" matches the same
-// documents through the keyword field.
-func pushdownCondition(condition map[string]any) map[string]any {
-	op, _ := condition["op"].(string)
-	value := condition["value"]
-	if text, ok := value.(string); ok && op == "=" {
-		op, value = "in", []any{text}
-	}
-	if list, ok := value.([]string); ok {
-		values := make([]any, len(list))
-		for i, item := range list {
-			values[i] = item
-		}
-		value = values
-	}
-	return map[string]any{"key": condition["key"], "op": op, "value": value}
+	return service.ConstrainDocIDs(baseDocIDs, ids), nil
 }
 
 // MetadataValueCounts counts the documents per value of each metadata key in

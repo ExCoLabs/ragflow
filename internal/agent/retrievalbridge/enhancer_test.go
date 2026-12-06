@@ -26,6 +26,7 @@ package retrievalbridge
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"testing"
 
@@ -79,9 +80,10 @@ func TestFilterDocumentsKeepsBaseScopeWhenTheFilterCannotNarrow(t *testing.T) {
 	}
 }
 
-// Manual conditions are the user's own, so a manual filter that matches nothing
-// still scopes retrieval to nothing. This is the one case the sentinel exists for.
-func TestFilterDocumentsReturnsTheSentinelForManualNoMatch(t *testing.T) {
+// A manual filter the metadata index cannot answer -- here there is no index
+// at all -- fails instead of being evaluated over the flattened scan. (The
+// no-match sentinel for manual conditions is covered in package service.)
+func TestFilterDocumentsFailsWithoutTheMetadataIndex(t *testing.T) {
 	filter := map[string]any{
 		"method": "manual",
 		"logic":  "and",
@@ -89,13 +91,10 @@ func TestFilterDocumentsReturnsTheSentinelForManualNoMatch(t *testing.T) {
 	}
 
 	got, err := NewEnhancer(nil, nil).FilterDocuments(
-		t.Context(), filter, "", "", nil, []string{"doc-1"}, nil, nil,
+		t.Context(), filter, "", "", nil, []string{"doc-1"}, []string{"kb-1"}, nil,
 	)
-	if err != nil {
-		t.Fatalf("FilterDocuments: %v", err)
-	}
-	if len(got) != 1 || got[0] != service.NoMatchDocIDSentinel {
-		t.Fatalf("got %v, want [%s]", got, service.NoMatchDocIDSentinel)
+	if !errors.Is(err, service.ErrMetaFilterUnresolved) || got != nil {
+		t.Fatalf("got %v, %v; want ErrMetaFilterUnresolved", got, err)
 	}
 }
 
@@ -157,18 +156,18 @@ func TestPushdownDocumentsSkipsTheFlattenedScan(t *testing.T) {
 	}
 }
 
-// When the push-down cannot answer, FilterDocuments decides, and its no-match
-// sentinel is not handed on as a document id.
-func TestPushdownDocumentsFallsBackWithoutTheSentinel(t *testing.T) {
+// When the metadata index cannot answer, the filter fails: nothing evaluates it
+// over the flattened scan, which covers only the doc store's result window.
+func TestPushdownDocumentsFailsWhenTheIndexCannotAnswer(t *testing.T) {
 	docEngine := &pushdownEngine{}
 	enhancer := NewEnhancer(docEngine, service.NewMetadataServiceForTest(nil, docEngine))
 
-	got, err := enhancer.PushdownDocuments(t.Context(), pushdownFilter(), []string{"doc-1"}, nil)
-	if err != nil {
-		t.Fatalf("PushdownDocuments: %v", err)
+	got, err := enhancer.PushdownDocuments(t.Context(), pushdownFilter(), []string{"doc-1"}, []string{"kb-1"})
+	if !errors.Is(err, service.ErrMetaFilterUnresolved) || got != nil {
+		t.Fatalf("got %v, %v; want ErrMetaFilterUnresolved", got, err)
 	}
-	if len(got) != 0 {
-		t.Fatalf("got %v, want no documents", got)
+	if docEngine.scans != 0 {
+		t.Fatalf("flattened metadata was read %d times", docEngine.scans)
 	}
 }
 

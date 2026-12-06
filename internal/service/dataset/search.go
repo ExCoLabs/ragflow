@@ -278,14 +278,11 @@ func (d *DatasetService) SearchDatasets(ctx context.Context, req *service.Search
 		if service.MetaFilterNeedsLLM(metadataFilter) {
 			filterChatRef = newChatRef()
 		}
-		metadataSvc := service.NewMetadataService()
-		flattedMeta, err := metadataSvc.GetFlattedMetaByKBs(ctx, datasetIDs)
-		if err != nil {
-			common.Warn("Failed to get flatted metadata, using empty metadata for filter", zap.Error(err))
-			flattedMeta = make(common.MetaData)
-		}
 		diagnostic := &common.MetadataFilterDiagnostic{}
-		scope := service.ApplyMetaDataScopeWithDiagnostics(ctx, metadataFilter, flattedMeta, question, filterChatRef, docIDs, datasetIDs, chunkMetaConfig, diagnostic)
+		scope, err := service.ApplyMetaDataScopeWithDiagnostics(ctx, metadataFilter, question, filterChatRef, docIDs, datasetIDs, chunkMetaConfig, diagnostic)
+		if err != nil {
+			return nil, err
+		}
 		// nil means the metadata filter produced no scope at all, so the
 		// request keeps the document scope it came with.
 		if scope.DocIDs != nil {

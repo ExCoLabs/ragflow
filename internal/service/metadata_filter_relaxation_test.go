@@ -40,7 +40,8 @@ func TestGeneratedMetadataRelaxation(t *testing.T) {
 			}
 			before, _ := json.Marshal(filter)
 			var diag common.MetadataFilterDiagnostic
-			got := ApplyMetaDataFilterWithDiagnostics(context.Background(), filter, meta, "question", &ChatModelRef{Model: metaFilterChatModel(tc.answer)}, tc.base, nil, &diag)
+			useMetaIndex(t, meta)
+			got := mustApplyMetaDataFilterWithDiagnostics(t, context.Background(), filter, "question", metaFilterChatModel(tc.answer), tc.base, testKBIDs, &diag)
 			sort.Strings(got)
 			if !reflect.DeepEqual(got, tc.want) {
 				t.Fatalf("scope=%v want=%v diagnostic=%+v", got, tc.want, diag)
@@ -65,7 +66,8 @@ func TestMetadataScopeUsesGeneratedRelaxation(t *testing.T) {
 		filter := map[string]interface{}{"method": "semi_auto", "semi_auto": []interface{}{"project", "phase"}, "relax_generated_keys": []interface{}{"phase"}}
 		meta := common.MetaData{"project": {"P": {"p1"}, "Q": {"q1"}}, "phase": {"sp": {"p1", "q1"}}}
 		var diagnostic common.MetadataFilterDiagnostic
-		scope := ApplyMetaDataScopeWithDiagnostics(context.Background(), filter, meta, "question", &ChatModelRef{Model: metaFilterChatModel(`{"conditions":[{"key":"project","op":"=","value":"P"},{"key":"phase","op":"=","value":"rp"}],"logic":"and"}`)}, []string{"p1", "q1"}, nil, config, &diagnostic)
+		useMetaIndex(t, meta)
+		scope := mustApplyMetaDataScopeWithDiagnostics(t, context.Background(), filter, "question", metaFilterChatModel(`{"conditions":[{"key":"project","op":"=","value":"P"},{"key":"phase","op":"=","value":"rp"}],"logic":"and"}`), []string{"p1", "q1"}, testKBIDs, config, &diagnostic)
 		if !reflect.DeepEqual(scope.DocIDs, []string{"p1"}) || !diagnostic.RelaxationAttempted || diagnostic.RelaxationStatus != "applied" {
 			t.Fatalf("active=%v scope=%+v diagnostic=%+v", active, scope, diagnostic)
 		}
@@ -75,7 +77,8 @@ func TestMetadataScopeUsesGeneratedRelaxation(t *testing.T) {
 func TestGeneratedRelaxationWithNilDiagnostics(t *testing.T) {
 	filter := map[string]interface{}{"method": "semi_auto", "semi_auto": []interface{}{"project", "phase"}, "relax_generated_keys": []string{"phase"}}
 	meta := common.MetaData{"project": {"P": {"p1"}}, "phase": {"sp": {"p1"}}}
-	got := ApplyMetaDataFilterWithDiagnostics(context.Background(), filter, meta, "question", &ChatModelRef{Model: metaFilterChatModel(`{"conditions":[{"key":"project","op":"=","value":"P"},{"key":"phase","op":"=","value":"rp"}],"logic":"and"}`)}, nil, nil, nil)
+	useMetaIndex(t, meta)
+	got := mustApplyMetaDataFilterWithDiagnostics(t, context.Background(), filter, "question", metaFilterChatModel(`{"conditions":[{"key":"project","op":"=","value":"P"},{"key":"phase","op":"=","value":"rp"}],"logic":"and"}`), nil, testKBIDs, nil)
 	if !reflect.DeepEqual(got, []string{"p1"}) {
 		t.Fatalf("scope=%v", got)
 	}
@@ -87,7 +90,8 @@ func TestManualMetadataFilterNeverRelaxes(t *testing.T) {
 		"manual": []interface{}{map[string]interface{}{"key": "project", "op": "=", "value": "P"}, map[string]interface{}{"key": "phase", "op": "=", "value": "rp"}},
 	}
 	var diag common.MetadataFilterDiagnostic
-	got := ApplyMetaDataFilterWithDiagnostics(context.Background(), filter, common.MetaData{"project": {"P": {"p1"}}, "phase": {"sp": {"p1"}}}, "question", nil, nil, nil, &diag)
+	useMetaIndex(t, common.MetaData{"project": {"P": {"p1"}}, "phase": {"sp": {"p1"}}})
+	got := mustApplyMetaDataFilterWithDiagnostics(t, context.Background(), filter, "question", nil, nil, testKBIDs, &diag)
 	if !reflect.DeepEqual(got, []string{NoMatchDocIDSentinel}) || diag.RelaxationAttempted {
 		t.Fatalf("manual scope=%v audit=%+v", got, diag)
 	}

@@ -291,24 +291,20 @@ func (s *ChunkService) RetrievalTest(ctx context.Context, req *service.Retrieval
 	}
 	var chunkMeta *common.ChunkMetaScope
 	if filter != nil && len(docIDs) > 0 {
-		// Get flattened metadata
-		metadataSvc := service.NewMetadataService()
-		flattedMeta, err := metadataSvc.GetFlattedMetaByKBs(ctx, []string(req.Datasets))
+		common.Info("metadata filter conditions", zap.Any("filter", filter))
+		// Chunk-level metadata applies when every dataset opted in and
+		// was backfilled; otherwise this is the doc-id path unchanged.
+		scope, err := service.ApplyMetaDataScope(ctx, filter, req.Question, filterChatRef, docIDs, []string(req.Datasets), service.ChunkMetadataConfigForKBs(kbRecords))
 		if err != nil {
-			common.Warn("Failed to get flatted metadata", zap.Error(err))
-		} else {
-			common.Info("metadata filter conditions", zap.Any("filter", filter))
-			// Chunk-level metadata applies when every dataset opted in and
-			// was backfilled; otherwise this is the doc-id path unchanged.
-			scope := service.ApplyMetaDataScope(ctx, filter, flattedMeta, req.Question, filterChatRef, docIDs, []string(req.Datasets), service.ChunkMetadataConfigForKBs(kbRecords))
-			// nil means no metadata narrowing: search the caller's scope
-			// unfiltered rather than scoping to nothing.
-			if scope.DocIDs != nil {
-				docIDs = scope.DocIDs
-			}
-			chunkMeta = scope.ChunkMeta
-			common.Info("ApplyMetaDataScope result", zap.Int("docIDs", len(docIDs)), zap.Bool("chunkMeta", chunkMeta != nil))
+			return nil, err
 		}
+		// nil means no metadata narrowing: search the caller's scope
+		// unfiltered rather than scoping to nothing.
+		if scope.DocIDs != nil {
+			docIDs = scope.DocIDs
+		}
+		chunkMeta = scope.ChunkMeta
+		common.Info("ApplyMetaDataScope result", zap.Int("docIDs", len(docIDs)), zap.Bool("chunkMeta", chunkMeta != nil))
 	}
 	for _, datasetProductID := range datasetProductIDs {
 		docIDs = append(docIDs, datasetProductID)

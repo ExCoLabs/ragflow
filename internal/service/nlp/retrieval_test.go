@@ -163,8 +163,8 @@ func TestRetrievalUsesRerankCandidatesCountAsCandidateSet(t *testing.T) {
 			if result.Total != tc.wantTotal {
 				t.Fatalf("total = %d, want %d", result.Total, tc.wantTotal)
 			}
-			if len(engine.searchLimits) != 1 || engine.searchLimits[0] != rerankCandidatesCount {
-				t.Fatalf("search limits = %v, want [%d]", engine.searchLimits, rerankCandidatesCount)
+			if want := collapseOverfetchCount(rerankCandidatesCount); len(engine.searchLimits) != 1 || engine.searchLimits[0] != want {
+				t.Fatalf("search limits = %v, want [%d]", engine.searchLimits, want)
 			}
 			for _, filters := range engine.searchFilters {
 				mustNot, ok := filters["must_not"].(map[string]interface{})
