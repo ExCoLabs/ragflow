@@ -18,6 +18,8 @@ package service
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"testing"
 
 	"ragflow/internal/common"
@@ -95,4 +97,36 @@ func mustApplyMetaDataScopeWithDiagnostics(t *testing.T, ctx context.Context, fi
 		t.Fatalf("ApplyMetaDataScopeWithDiagnostics: %v", err)
 	}
 	return scope
+}
+
+// Operator aliases the filter APIs accept reach the index in canonical form,
+// and their negative forms are refused like the canonical ones.
+func TestResolveMetaFilterDocIDsNormalisesOperators(t *testing.T) {
+	var seen []string
+	orig := metaPushdownResolver
+	metaPushdownResolver = func(_ context.Context, _ []string, conditions []map[string]interface{}, _ string) []string {
+		for _, c := range conditions {
+			seen = append(seen, c["op"].(string))
+		}
+		return []string{}
+	}
+	t.Cleanup(func() { metaPushdownResolver = orig })
+
+	conditions := []map[string]interface{}{
+		{"key": "n", "op": "is", "value": "5"},
+		{"key": "n", "op": ">=", "value": "1"},
+		{"key": "n", "op": " == ", "value": "x"},
+	}
+	if _, err := ResolveMetaFilterDocIDs(t.Context(), testKBIDs, conditions, "and"); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"=", "≥", "in"}; !slices.Equal(seen, want) {
+		t.Fatalf("pushed ops %v, want %v", seen, want)
+	}
+	for _, op := range []string{"!=", "not is", "not in"} {
+		_, err := ResolveMetaFilterDocIDs(t.Context(), testKBIDs, []map[string]interface{}{{"key": "n", "op": op, "value": "x"}}, "and")
+		if !errors.Is(err, ErrMetaFilterUnresolved) {
+			t.Errorf("op %q: err = %v, want ErrMetaFilterUnresolved", op, err)
+		}
+	}
 }

@@ -23,6 +23,7 @@ import (
 	"regexp"
 	"strings"
 
+	"ragflow/internal/common"
 	"ragflow/internal/dao"
 	"ragflow/internal/engine"
 )
@@ -67,6 +68,8 @@ func prepareMetaConditions(kbIDs []string, conditions []map[string]interface{}) 
 	}
 	prepared := make([]map[string]interface{}, len(conditions))
 	for i, c := range conditions {
+		op, _ := c["op"].(string)
+		c = map[string]interface{}{"key": c["key"], "op": common.NormalizeOperator(strings.TrimSpace(op)), "value": c["value"]}
 		if op, _ := c["op"].(string); multiValueNegativeOps[op] {
 			// A document holding several values matches "≠ a" through its other
 			// values, so the index cannot answer it the way the operator reads.
@@ -107,7 +110,7 @@ func isNumeric(text string) bool {
 	return plainNumber.MatchString(strings.TrimSpace(text))
 }
 
-var multiValueNegativeOps = map[string]bool{"≠": true, "!=": true, "not in": true}
+var multiValueNegativeOps = map[string]bool{"≠": true, "not in": true}
 
 func resolveMetaConditions(ctx context.Context, kbIDs []string, conditions []MetaFilterCondition, logic string) ([]string, error) {
 	return ResolveMetaFilterDocIDs(ctx, kbIDs, metaConditionMaps(conditions), logic)
