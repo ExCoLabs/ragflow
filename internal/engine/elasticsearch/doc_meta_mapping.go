@@ -40,6 +40,10 @@ const docMetaIndexPattern = "ragflow_doc_meta_*"
 // filter on such a value (a long source path) silently matches nothing.
 // Keys already mapped keep their mapping.
 func (e *Engine) SyncDocMetaDynamicTemplates(ctx context.Context) error {
+	return e.putDocMetaDynamicTemplates(ctx, []string{docMetaIndexPattern})
+}
+
+func (e *Engine) putDocMetaDynamicTemplates(ctx context.Context, indices []string) error {
 	mappingPath, err := utility.FindConfFileInProject("doc_meta_es_mapping.json")
 	if err != nil {
 		return err
@@ -65,7 +69,7 @@ func (e *Engine) SyncDocMetaDynamicTemplates(ctx context.Context) error {
 	}
 	allowNoIndices := true
 	res, err := esapi.IndicesPutMappingRequest{
-		Index:          []string{docMetaIndexPattern},
+		Index:          indices,
 		Body:           bytes.NewReader(body),
 		AllowNoIndices: &allowNoIndices,
 	}.Do(ctx, e.client)
