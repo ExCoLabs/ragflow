@@ -489,7 +489,9 @@ func buildRetrievalTool(params map[string]any) (einotool.BaseTool, error) {
 			"keywords_similarity_weight", "use_kg", "rerank_id", "empty_response",
 			"highlight", "meta_data_filter", "retrieval_from", "memory_ids",
 			"kb_vars", "cross_languages", "function_name", "description", "meta",
-			"inputs", "outputs", "user_id", "filter_args", "compact_result":
+			"inputs", "outputs", "user_id", "filter_args", "compact_result",
+			// Upstream dropped TOC enhancement without migrating saved DSLs; ignore it.
+			"toc_enhance":
 		default:
 			return nil, fmt.Errorf("agent tool: retrieval tool does not accept node-level param %s", key)
 		}

@@ -688,3 +688,10 @@ type staticRetrievalService struct {
 func (s staticRetrievalService) Search(_ context.Context, _ *gorm.DB, _ RetrievalRequest) ([]RetrievalChunk, error) {
 	return s.chunks, nil
 }
+
+// Saved agents still carry toc_enhance after upstream removed TOC enhancement.
+func TestRetrieval_AcceptsLegacyTOCEnhanceNodeParam(t *testing.T) {
+	if _, err := BuildByName("retrieval", map[string]any{"kb_ids": []any{"kb-1"}, "toc_enhance": true}); err != nil {
+		t.Fatalf("BuildByName(retrieval, toc_enhance): %v", err)
+	}
+}
