@@ -1,14 +1,21 @@
-import { useAuth } from '@/hooks/auth-hooks';
-import { useNavigatePage } from '@/hooks/logic-hooks/navigate-hooks';
-import { useLogin, useRegister } from '@/hooks/use-login-request';
-import { useSystemConfig } from '@/hooks/use-system-request';
-import { rsaPsw } from '@/utils';
-import { useContext, useEffect, useState } from 'react';
-import { useTranslation } from 'react-i18next';
+import { useAuth } from "@/hooks/auth-hooks";
+import { useNavigatePage } from "@/hooks/logic-hooks/navigate-hooks";
+import {
+  useLogin,
+  useLoginChannels,
+  useLoginWithChannel,
+  useRegister,
+} from "@/hooks/use-login-request";
+import { useSystemConfig } from "@/hooks/use-system-request";
+import { rsaPsw } from "@/utils";
+import { useContext, useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 
-import Spotlight from '@/components/spotlight';
-import { Button, ButtonLoading } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
+import Spotlight from "@/components/spotlight";
+import SvgIcon from "@/components/svg-icon";
+import message from "@/components/ui/message";
+import { Button, ButtonLoading } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Form,
   FormControl,
@@ -16,17 +23,18 @@ import {
   FormItem,
   FormLabel,
   FormMessage,
-} from '@/components/ui/form';
-import { Input } from '@/components/ui/input';
-import { cn } from '@/lib/utils';
-import { zodResolver } from '@hookform/resolvers/zod';
-import { useForm, UseFormReturn } from 'react-hook-form';
-import { z } from 'zod';
-import { NICKNAME_PATTERN } from '../user-setting/profile/constants';
-import { BgSvg } from './bg';
-import FlipCard3D, { FlipFaceContext } from './card';
-import './index.less';
-import { LanguageSwitch } from './language-switch';
+} from "@/components/ui/form";
+import { Input } from "@/components/ui/input";
+import { cn } from "@/lib/utils";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { useForm, UseFormReturn } from "react-hook-form";
+import { useSearchParams } from "react-router";
+import { z } from "zod";
+import { NICKNAME_PATTERN } from "../user-setting/profile/constants";
+import { BgSvg } from "./bg";
+import FlipCard3D, { FlipFaceContext } from "./card";
+import "./index.less";
+import { LanguageSwitch } from "./language-switch";
 
 type LoginFormContentProps = {
   isLoginPage: boolean;
@@ -36,7 +44,9 @@ type LoginFormContentProps = {
   onCheck: (params: any) => Promise<void>;
   changeTitle: () => void;
   registerEnabled: boolean;
-  t: ReturnType<typeof useTranslation>['t'];
+  channels: { channel: string; icon?: string; display_name: string }[];
+  handleLoginWithChannel: (channel: string) => void;
+  t: ReturnType<typeof useTranslation>["t"];
 };
 
 function LoginFormContent({
@@ -47,16 +57,18 @@ function LoginFormContent({
   onCheck,
   changeTitle,
   registerEnabled,
+  channels,
+  handleLoginWithChannel,
   t,
 }: LoginFormContentProps) {
   const face = useContext(FlipFaceContext);
-  const isActiveFace = isLoginPage ? face === 'front' : face === 'back';
+  const isActiveFace = isLoginPage ? face === "front" : face === "back";
 
   return (
     <div className="flex flex-col items-center justify-center w-full">
       <div className="text-center mb-8">
         <h2 className="text-xl font-semibold text-text-primary">
-          {title === 'login' ? t('loginTitle') : t('signUpTitle')}
+          {title === "login" ? t("loginTitle") : t("signUpTitle")}
         </h2>
       </div>
       <div className=" w-full max-w-[540px] bg-bg-component backdrop-blur-sm rounded-2xl shadow-xl pt-14 pl-10 pr-10 pb-2 border border-border-button ">
@@ -64,7 +76,7 @@ function LoginFormContent({
           <form
             className="flex flex-col gap-8 text-text-primary "
             data-testid="auth-form"
-            data-active={isActiveFace ? 'true' : undefined}
+            data-active={isActiveFace ? "true" : undefined}
             onSubmit={form.handleSubmit(onCheck)}
           >
             <FormField
@@ -72,11 +84,11 @@ function LoginFormContent({
               name="email"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel required>{t('emailLabel')}</FormLabel>
+                  <FormLabel required>{t("emailLabel")}</FormLabel>
                   <FormControl>
                     <Input
                       data-testid="auth-email"
-                      placeholder={t('emailPlaceholder')}
+                      placeholder={t("emailPlaceholder")}
                       autoComplete="email"
                       {...field}
                     />
@@ -85,17 +97,17 @@ function LoginFormContent({
                 </FormItem>
               )}
             />
-            {title === 'register' && (
+            {title === "register" && (
               <FormField
                 control={form.control}
                 name="nickname"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel required>{t('nicknameLabel')}</FormLabel>
+                    <FormLabel required>{t("nicknameLabel")}</FormLabel>
                     <FormControl>
                       <Input
                         data-testid="auth-nickname"
-                        placeholder={t('nicknamePlaceholder')}
+                        placeholder={t("nicknamePlaceholder")}
                         autoComplete="username"
                         {...field}
                       />
@@ -111,17 +123,17 @@ function LoginFormContent({
               name="password"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel required>{t('passwordLabel')}</FormLabel>
+                  <FormLabel required>{t("passwordLabel")}</FormLabel>
                   <FormControl>
                     <div className="relative">
                       <Input
                         data-testid="auth-password"
-                        type={'password'}
-                        placeholder={t('passwordPlaceholder')}
+                        type={"password"}
+                        placeholder={t("passwordPlaceholder")}
                         autoComplete={
-                          title === 'login'
-                            ? 'current-password'
-                            : 'new-password'
+                          title === "login"
+                            ? "current-password"
+                            : "new-password"
                         }
                         {...field}
                       />
@@ -132,7 +144,7 @@ function LoginFormContent({
               )}
             />
 
-            {title === 'login' && (
+            {title === "login" && (
               <FormField
                 control={form.control}
                 name="remember"
@@ -149,12 +161,12 @@ function LoginFormContent({
                         />
                       </FormControl>
                       <FormLabel
-                        className={cn('cursor-pointer', {
-                          'text-text-disabled': !field.value,
-                          'text-text-primary': field.value,
+                        className={cn("cursor-pointer", {
+                          "text-text-disabled": !field.value,
+                          "text-text-primary": field.value,
                         })}
                       >
-                        {t('rememberMe')}
+                        {t("rememberMe")}
                       </FormLabel>
                     </div>
                     <FormMessage />
@@ -168,27 +180,51 @@ function LoginFormContent({
               loading={loading}
               className="bg-metallic-gradient border-b-[#00BEB4] border-b-2 hover:bg-metallic-gradient hover:border-b-[#02bcdd] w-full my-8"
             >
-              {title === 'login' ? t('login') : t('continue')}
+              {title === "login" ? t("login") : t("continue")}
             </ButtonLoading>
           </form>
         </Form>
 
+        {title === "login" && channels && channels.length > 0 && (
+          <div className="mt-3 border">
+            {channels.map((item) => (
+              <Button
+                variant={"transparent"}
+                key={item.channel}
+                data-testid={`auth-channel-${item.channel}`}
+                onClick={() => handleLoginWithChannel(item.channel)}
+                style={{ marginTop: 10 }}
+              >
+                <div className="flex items-center">
+                  <SvgIcon
+                    name={item.icon || "sso"}
+                    width={20}
+                    height={20}
+                    style={{ marginRight: 5 }}
+                  />
+                  Sign in with {item.display_name}
+                </div>
+              </Button>
+            ))}
+          </div>
+        )}
+
         <div className="mt-10 flex items-center justify-between gap-4">
           <LanguageSwitch />
-          {(title === 'register' || (title === 'login' && registerEnabled)) && (
+          {(title === "register" || (title === "login" && registerEnabled)) && (
             <p className="min-w-0 text-right text-text-disabled text-sm">
-              {title === 'login' ? t('signInTip') : t('signUpTip')}
+              {title === "login" ? t("signInTip") : t("signUpTip")}
               <Button
                 data-testid={
-                  title === 'login'
-                    ? 'auth-toggle-register'
-                    : 'auth-toggle-login'
+                  title === "login"
+                    ? "auth-toggle-register"
+                    : "auth-toggle-login"
                 }
-                variant={'transparent'}
+                variant={"transparent"}
                 onClick={changeTitle}
                 className="text-accent-primary/90 hover:text-accent-primary hover:bg-transparent font-medium border-none transition-colors duration-200"
               >
-                {title === 'login' ? t('signUp') : t('login')}
+                {title === "login" ? t("signUp") : t("login")}
               </Button>
             </p>
           )}
@@ -199,17 +235,26 @@ function LoginFormContent({
 }
 
 const Login = () => {
-  const [title, setTitle] = useState('login');
+  const [title, setTitle] = useState("login");
   const { navigateToHome } = useNavigatePage();
   const { login, loading: signLoading } = useLogin();
   const { register, loading: registerLoading } = useRegister();
-  const { t } = useTranslation('translation', { keyPrefix: 'login' });
-  const { t: tSetting } = useTranslation('translation', {
-    keyPrefix: 'setting',
+  const { channels, loading: channelsLoading } = useLoginChannels();
+  const { login: loginWithChannel, loading: loginWithChannelLoading } =
+    useLoginWithChannel();
+  const [searchParams] = useSearchParams();
+  const oauthError = searchParams.get("error");
+  const { t } = useTranslation("translation", { keyPrefix: "login" });
+  const { t: tSetting } = useTranslation("translation", {
+    keyPrefix: "setting",
   });
   const [isLoginPage, setIsLoginPage] = useState(true);
 
-  const loading = signLoading || registerLoading;
+  const loading =
+    signLoading ||
+    registerLoading ||
+    channelsLoading ||
+    loginWithChannelLoading;
   const { config } = useSystemConfig();
   const registerEnabled =
     config?.registerEnabled === 1 || config?.registerEnabled === true;
@@ -221,14 +266,25 @@ const Login = () => {
     }
   }, [isLogin, navigateToHome]);
 
+  // The SSO callback redirects failures back with ?error=<code>.
+  useEffect(() => {
+    if (oauthError) {
+      message.error(oauthError);
+    }
+  }, [oauthError]);
+
+  const handleLoginWithChannel = async (channel: string) => {
+    await loginWithChannel(channel);
+  };
+
   const changeTitle = () => {
-    setIsLoginPage(title !== 'login');
-    if (title === 'login' && !registerEnabled) {
+    setIsLoginPage(title !== "login");
+    if (title === "login" && !registerEnabled) {
       return;
     }
 
     setTimeout(() => {
-      setTitle(title === 'login' ? 'register' : 'login');
+      setTitle(title === "login" ? "register" : "login");
     }, 200);
   };
 
@@ -238,24 +294,24 @@ const Login = () => {
       email: z
         .string()
         .email()
-        .min(1, { message: t('emailPlaceholder') }),
-      password: z.string().min(1, { message: t('passwordPlaceholder') }),
+        .min(1, { message: t("emailPlaceholder") }),
+      password: z.string().min(1, { message: t("passwordPlaceholder") }),
       remember: z.boolean().optional(),
     })
     .superRefine((data, ctx) => {
-      if (title !== 'register') return;
+      if (title !== "register") return;
       if (!data.nickname) {
         ctx.addIssue({
-          path: ['nickname'],
-          message: 'nicknamePlaceholder',
+          path: ["nickname"],
+          message: "nicknamePlaceholder",
           code: z.ZodIssueCode.custom,
         });
         return;
       }
       if (!NICKNAME_PATTERN.test(data.nickname)) {
         ctx.addIssue({
-          path: ['nickname'],
-          message: tSetting('usernameInvalidCharacters'),
+          path: ["nickname"],
+          message: tSetting("usernameInvalidCharacters"),
           code: z.ZodIssueCode.custom,
         });
       }
@@ -263,9 +319,9 @@ const Login = () => {
   type FormValues = z.infer<typeof FormSchema>;
   const form = useForm<FormValues>({
     defaultValues: {
-      nickname: '',
-      email: '',
-      password: '',
+      nickname: "",
+      email: "",
+      password: "",
       remember: false,
     },
     resolver: zodResolver(FormSchema),
@@ -275,7 +331,7 @@ const Login = () => {
     try {
       const rsaPassWord = rsaPsw(params.password) as string;
 
-      if (title === 'login') {
+      if (title === "login") {
         const code = await login({
           email: `${params.email}`.trim(),
           password: rsaPassWord,
@@ -290,30 +346,30 @@ const Login = () => {
           password: rsaPassWord,
         });
         if (code === 0) {
-          setTitle('login');
+          setTitle("login");
         }
       }
     } catch (errorInfo) {
-      console.log('Failed:', errorInfo);
+      console.log("Failed:", errorInfo);
     }
   };
 
   return (
     <>
-      <Spotlight opcity={0.4} coverage={60} color={'rgb(128, 255, 248)'} />
+      <Spotlight opcity={0.4} coverage={60} color={"rgb(128, 255, 248)"} />
       <Spotlight
         opcity={0.3}
         coverage={12}
-        X={'10%'}
-        Y={'-10%'}
-        color={'rgb(128, 255, 248)'}
+        X={"10%"}
+        Y={"-10%"}
+        color={"rgb(128, 255, 248)"}
       />
       <Spotlight
         opcity={0.3}
         coverage={12}
-        X={'90%'}
-        Y={'-10%'}
-        color={'rgb(128, 255, 248)'}
+        X={"90%"}
+        Y={"-10%"}
+        color={"rgb(128, 255, 248)"}
       />
       <div className=" h-[inherit] relative overflow-auto">
         <BgSvg isPaused />
@@ -322,7 +378,7 @@ const Login = () => {
           <div className="flex items-center mb-4 w-full pl-10 pt-10 ">
             <div className="w-12 h-12 p-2 rounded-lg flex items-center justify-center mr-3">
               <img
-                src={'/logo.svg'}
+                src={"/logo.svg"}
                 alt="logo"
                 className="size-8 mr-[12] cursor-pointer"
               />
@@ -330,7 +386,7 @@ const Login = () => {
             <div className="text-xl font-bold self-center">RAGFlow</div>
           </div>
           <h1 className="text-[36px] font-medium  text-center mb-2">
-            {t('title')}
+            {t("title")}
           </h1>
         </div>
         <div className="relative z-10 flex flex-col items-center justify-center min-h-[1050px] px-4 sm:px-6 lg:px-8">
@@ -344,6 +400,8 @@ const Login = () => {
               onCheck={onCheck}
               changeTitle={changeTitle}
               registerEnabled={registerEnabled}
+              channels={channels || []}
+              handleLoginWithChannel={handleLoginWithChannel}
               t={t}
             />
           </FlipCard3D>

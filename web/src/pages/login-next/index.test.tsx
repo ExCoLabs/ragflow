@@ -1,49 +1,55 @@
-import { useSystemConfig } from '@/hooks/use-system-request';
-import { changeLanguageAsync } from '@/locales/config';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import Login from './index';
+import { useSystemConfig } from "@/hooks/use-system-request";
+import { changeLanguageAsync } from "@/locales/config";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import Login from "./index";
 
-jest.mock('@/locales/config', () => ({
+jest.mock("@/locales/config", () => ({
   changeLanguageAsync: jest.fn(),
   supportedLanguages: [
-    { code: 'en', displayName: 'English' },
-    { code: 'zh-Hans', displayName: 'Chinese (Simplified)' },
+    { code: "en", displayName: "English" },
+    { code: "zh-Hans", displayName: "Chinese (Simplified)" },
   ],
 }));
 
-jest.mock('@/hooks/use-system-request', () => ({
+jest.mock("@/hooks/use-system-request", () => ({
   useSystemConfig: jest.fn(),
 }));
 
-jest.mock('@/hooks/auth-hooks', () => ({
+jest.mock("@/hooks/auth-hooks", () => ({
   useAuth: () => ({ isLogin: false }),
 }));
 
-jest.mock('@/hooks/use-login-request', () => ({
+const mockLoginChannels = jest.fn();
+const mockLoginWithChannel = jest.fn();
+jest.mock("@/hooks/use-login-request", () => ({
   useLogin: () => ({ login: jest.fn(), loading: false }),
   useRegister: () => ({ register: jest.fn(), loading: false }),
+  useLoginChannels: () => mockLoginChannels(),
+  useLoginWithChannel: () => ({ login: mockLoginWithChannel, loading: false }),
 }));
 
-jest.mock('react-router', () => ({
+jest.mock("@/components/svg-icon", () => () => null);
+
+jest.mock("react-router", () => ({
   useLocation: () => ({ state: null }),
   useNavigate: () => jest.fn(),
   useSearchParams: () => [new URLSearchParams()],
 }));
 
-jest.mock('react-i18next', () => ({
+jest.mock("react-i18next", () => ({
   useTranslation: () => ({
     t: (key: string) => key,
-    i18n: { language: 'en' },
+    i18n: { language: "en" },
   }),
 }));
 
-jest.mock('@/utils', () => ({ rsaPsw: jest.fn() }));
-jest.mock('@/components/spotlight', () => () => null);
-jest.mock('./bg', () => ({ BgSvg: () => null }));
-jest.mock('./card', () => ({
+jest.mock("@/utils", () => ({ rsaPsw: jest.fn() }));
+jest.mock("@/components/spotlight", () => () => null);
+jest.mock("./bg", () => ({ BgSvg: () => null }));
+jest.mock("./card", () => ({
   __esModule: true,
   default: ({ children }: { children: React.ReactNode }) => children,
-  FlipFaceContext: jest.requireActual('react').createContext('front'),
+  FlipFaceContext: jest.requireActual("react").createContext("front"),
 }));
 
 const MockUseSystemConfig = jest.mocked(useSystemConfig);
@@ -65,7 +71,7 @@ afterAll(() => {
   Element.prototype.scrollIntoView = OriginalScrollIntoView;
 });
 
-describe('login registration entry', () => {
+describe("login registration entry", () => {
   const config = {
     disablePasswordLogin: false,
     registerEnabled: 1,
@@ -74,19 +80,20 @@ describe('login registration entry', () => {
   };
 
   beforeEach(() => {
+    mockLoginChannels.mockReturnValue({ channels: [], loading: false });
     MockChangeLanguageAsync.mockReset();
     MockUseSystemConfig.mockReturnValue({ config: undefined, loading: true });
   });
 
   it.each([0, false])(
-    'keeps sign up hidden while loading and when registerEnabled is %s',
+    "keeps sign up hidden while loading and when registerEnabled is %s",
     (registerEnabled) => {
       const { rerender } = render(<Login />);
 
       expect(
-        screen.queryByTestId('auth-toggle-register'),
+        screen.queryByTestId("auth-toggle-register"),
       ).not.toBeInTheDocument();
-      expect(screen.getByTestId('auth-submit')).toBeEnabled();
+      expect(screen.getByTestId("auth-submit")).toBeEnabled();
 
       MockUseSystemConfig.mockReturnValue({
         config: { ...config, registerEnabled },
@@ -95,19 +102,19 @@ describe('login registration entry', () => {
       rerender(<Login />);
 
       expect(
-        screen.queryByTestId('auth-toggle-register'),
+        screen.queryByTestId("auth-toggle-register"),
       ).not.toBeInTheDocument();
-      expect(screen.getByTestId('auth-submit')).toBeEnabled();
+      expect(screen.getByTestId("auth-submit")).toBeEnabled();
     },
   );
 
   it.each([1, true])(
-    'allows switching to sign up when registerEnabled is %s',
+    "allows switching to sign up when registerEnabled is %s",
     async (registerEnabled) => {
       const { rerender } = render(<Login />);
 
       expect(
-        screen.queryByTestId('auth-toggle-register'),
+        screen.queryByTestId("auth-toggle-register"),
       ).not.toBeInTheDocument();
 
       MockUseSystemConfig.mockReturnValue({
@@ -116,34 +123,51 @@ describe('login registration entry', () => {
       });
       rerender(<Login />);
 
-      fireEvent.click(screen.getByTestId('auth-toggle-register'));
+      fireEvent.click(screen.getByTestId("auth-toggle-register"));
 
       await waitFor(() => {
-        expect(screen.getByTestId('auth-nickname')).toBeInTheDocument();
+        expect(screen.getByTestId("auth-nickname")).toBeInTheDocument();
       });
     },
   );
 
-  it('keeps sign up hidden when loading ends without a configuration', () => {
+  it("keeps sign up hidden when loading ends without a configuration", () => {
     MockUseSystemConfig.mockReturnValue({ config: undefined, loading: false });
 
     render(<Login />);
 
     expect(
-      screen.queryByTestId('auth-toggle-register'),
+      screen.queryByTestId("auth-toggle-register"),
     ).not.toBeInTheDocument();
-    expect(screen.getByTestId('auth-submit')).toBeEnabled();
+    expect(screen.getByTestId("auth-submit")).toBeEnabled();
   });
 
-  it('changes the display language from the card footer', async () => {
+  it("changes the display language from the card footer", async () => {
     render(<Login />);
 
-    const languageTrigger = screen.getByTestId('auth-language-switch');
-    expect(languageTrigger).toHaveTextContent('English');
+    const languageTrigger = screen.getByTestId("auth-language-switch");
+    expect(languageTrigger).toHaveTextContent("English");
 
     fireEvent.click(languageTrigger);
-    fireEvent.click(await screen.findByTestId('auth-language-option-zh-Hans'));
+    fireEvent.click(await screen.findByTestId("auth-language-option-zh-Hans"));
 
-    expect(MockChangeLanguageAsync).toHaveBeenCalledWith('zh-Hans');
+    expect(MockChangeLanguageAsync).toHaveBeenCalledWith("zh-Hans");
+  });
+
+  it("offers configured SSO channels and starts the chosen one", () => {
+    MockUseSystemConfig.mockReturnValue({ config, loading: false });
+    mockLoginChannels.mockReturnValue({
+      channels: [
+        { channel: "entra", display_name: "Microsoft (S+T)", icon: "sso" },
+      ],
+      loading: false,
+    });
+
+    render(<Login />);
+
+    const button = screen.getByTestId("auth-channel-entra");
+    expect(button).toHaveTextContent("Sign in with Microsoft (S+T)");
+    fireEvent.click(button);
+    expect(mockLoginWithChannel).toHaveBeenCalledWith("entra");
   });
 });

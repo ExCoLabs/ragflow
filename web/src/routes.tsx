@@ -14,75 +14,81 @@
  *  limitations under the License.
  */
 
-import { lazy, memo, Suspense } from 'react';
-import { createBrowserRouter, Navigate, type RouteObject } from 'react-router';
-import FallbackComponent from './components/fallback-component';
-import { QueryPreservingNavigate } from './components/query-preserving-navigate';
-import { IS_ENTERPRISE } from './pages/admin/utils';
+import { lazy, memo, Suspense } from "react";
+import {
+  createBrowserRouter,
+  Navigate,
+  redirect,
+  type RouteObject,
+} from "react-router";
+import FallbackComponent from "./components/fallback-component";
+import { QueryPreservingNavigate } from "./components/query-preserving-navigate";
+import { IS_ENTERPRISE } from "./pages/admin/utils";
+import authorizationUtil from "./utils/authorization-util";
 
 export enum Routes {
-  Root = '/',
-  Login = '/login-next',
-  Logout = '/logout',
-  Home = '/home',
-  Datasets = '/datasets',
-  DatasetBase = '/dataset',
-  Files = '/files',
+  Root = "/",
+  Login = "/login-next",
+  Logout = "/logout",
+  Home = "/home",
+  Datasets = "/datasets",
+  DatasetBase = "/dataset",
+  Files = "/files",
   Dataset = `${Routes.DatasetBase}/${Routes.Files}`,
-  Agent = '/agent',
-  AgentTemplates = '/agent-templates',
-  Agents = '/agents',
-  Pipeline = '/pipeline',
-  Explore = '/explore',
+  Agent = "/agent",
+  AgentTemplates = "/agent-templates",
+  Agents = "/agents",
+  Pipeline = "/pipeline",
+  Explore = "/explore",
   AgentExplore = `${Routes.Agent}/:id/explore`,
   AgentVersionHistory = `${Routes.Agent}/:id/version-history`,
   AgentSetting = `${Routes.Agent}/:id/setting`,
-  Memories = '/memories',
-  Memory = '/memory',
-  MemoryMessage = '/memory-message',
-  MemorySetting = '/memory-setting',
-  AgentList = '/agent-list',
-  Searches = '/searches',
-  Search = '/search',
-  SearchShare = '/search/share',
-  Chats = '/chats',
-  Chat = '/chat',
+  Memories = "/memories",
+  Memory = "/memory",
+  MemoryMessage = "/memory-message",
+  MemorySetting = "/memory-setting",
+  AgentList = "/agent-list",
+  Searches = "/searches",
+  Search = "/search",
+  SearchShare = "/search/share",
+  Chats = "/chats",
+  Chat = "/chat",
 
-  Skills = '/files/skills',
-  ProfileSetting = '/profile-setting',
-  Profile = '/profile',
-  Api = '/api',
-  Mcp = '/mcp',
-  Team = '/team',
-  Integrations = '/integrations',
-  Plan = '/plan',
-  Model = '/model',
-  Prompt = '/prompt',
-  CompilationTemplatesEditNext = '/compilation-templates/edit-next',
-  DataSource = '/data-source',
-  DataSourceDetailPage = '/data-source-detail-page',
-  ChatChannel = '/chat-channel',
+  Skills = "/files/skills",
+  ProfileSetting = "/profile-setting",
+  Profile = "/profile",
+  Api = "/api",
+  Mcp = "/mcp",
+  Team = "/team",
+  Integrations = "/integrations",
+  Plan = "/plan",
+  Model = "/model",
+  Prompt = "/prompt",
+  CompilationTemplatesEditNext = "/compilation-templates/edit-next",
+  DataSource = "/data-source",
+  DataSourceDetailPage = "/data-source-detail-page",
+  ChatChannel = "/chat-channel",
   ProfileMcp = `${ProfileSetting}${Mcp}`,
   ProfileTeam = `${ProfileSetting}${Team}`,
   ProfilePlan = `${ProfileSetting}${Plan}`,
   ProfileModel = `${ProfileSetting}${Model}`,
   ProfilePrompt = `${ProfileSetting}${Prompt}`,
   ProfileProfile = `${ProfileSetting}${Profile}`,
-  DatasetTesting = '/retrieval',
-  Chunk = '/chunk',
-  Parsed = '/parsed',
+  DatasetTesting = "/retrieval",
+  Chunk = "/chunk",
+  Parsed = "/parsed",
   ParsedResult = `${Chunk}${Parsed}`,
-  KnowledgeGraph = '/knowledge-graph',
-  Compilation = '/compilation',
-  AgentLogPage = '/agent-log-page',
-  AgentShare = '/agent/share',
+  KnowledgeGraph = "/knowledge-graph",
+  Compilation = "/compilation",
+  AgentLogPage = "/agent-log-page",
+  AgentShare = "/agent/share",
   ChatShare = `${Chats}/share`,
   ChatWidget = `${Chats}/widget`,
-  UserSetting = '/user-setting',
-  DataSetOverview = '/logs',
-  DataSetSetting = '/configuration',
-  DataflowResult = '/dataflow-result',
-  Admin = '/admin',
+  UserSetting = "/user-setting",
+  DataSetOverview = "/logs",
+  DataSetSetting = "/configuration",
+  DataflowResult = "/dataflow-result",
+  Admin = "/admin",
   AdminServices = `${Admin}/services`,
   AdminUserManagement = `${Admin}/users`,
   AdminSandboxSettings = `${Admin}/sandbox-settings`,
@@ -97,7 +103,7 @@ const defaultRouteFallback = (
   </div>
 );
 
-type LazyRouteConfig = Omit<RouteObject, 'Component' | 'children'> & {
+type LazyRouteConfig = Omit<RouteObject, "Component" | "children"> & {
   Component?: () => Promise<{ default: React.ComponentType<any> }>;
   children?: LazyRouteConfig[];
 };
@@ -115,74 +121,89 @@ const withLazyRoute = (
   Wrapped.displayName = `LazyRoute(${
     (LazyComponent as unknown as React.ComponentType<any>).displayName ||
     LazyComponent.name ||
-    'Component'
+    "Component"
   })`;
-  return process.env.NODE_ENV === 'development' ? LazyComponent : memo(Wrapped);
+  return process.env.NODE_ENV === "development" ? LazyComponent : memo(Wrapped);
 };
 
 const routeConfigOptions = [
   {
-    path: '/login',
-    Component: () => import('@/pages/login-next'),
+    path: "/login",
+    Component: () => import("@/pages/login-next"),
     layout: false,
   },
   {
-    path: '/login-next',
-    Component: () => import('@/pages/login-next'),
+    path: "/login-next",
+    Component: () => import("@/pages/login-next"),
     layout: false,
   },
   {
     path: Routes.ChatShare,
-    Component: () => import('@/pages/next-chats/share'),
+    Component: () => import("@/pages/next-chats/share"),
     layout: false,
   },
   {
     path: Routes.AgentShare,
-    Component: () => import('@/pages/agent/share'),
+    Component: () => import("@/pages/agent/share"),
     layout: false,
   },
   {
     path: Routes.ChatWidget,
-    Component: () => import('@/pages/next-chats/widget'),
+    Component: () => import("@/pages/next-chats/widget"),
     layout: false,
   },
   {
     path: Routes.AgentList,
-    Component: () => import('@/pages/agents'),
+    Component: () => import("@/pages/agents"),
   },
   {
-    path: '/document/:id',
-    Component: () => import('@/pages/document-viewer'),
+    path: "/document/:id",
+    Component: () => import("@/pages/document-viewer"),
     layout: false,
   },
   {
-    path: '/*',
-    Component: () => import('@/pages/404'),
+    path: "/*",
+    Component: () => import("@/pages/404"),
     layout: false,
   },
   {
     path: Routes.Root,
     layout: false,
-    Component: () => import('@/layouts/root-layout'),
+    Component: () => import("@/layouts/root-layout"),
+    // The SSO callback lands on /?auth=<token> or /?error=<code>.
+    loader: ({ request }: { request: Request }) => {
+      const url = new URL(request.url);
+      const auth = url.searchParams.get("auth");
+      if (auth) {
+        authorizationUtil.setAuthorization(auth);
+        url.searchParams.delete("auth");
+        return redirect(`${url.pathname}${url.search}`);
+      }
+      const error = url.searchParams.get("error");
+      if (error && !authorizationUtil.getAuthorization()) {
+        return redirect(`${Routes.Login}?error=${encodeURIComponent(error)}`);
+      }
+      return null;
+    },
     children: [
       {
         path: Routes.Root,
-        Component: () => import('@/pages/home'),
+        Component: () => import("@/pages/home"),
       },
     ],
   },
   {
-    path: Routes.Chat + '/:id',
-    Component: () => import('@/pages/next-chats/chat'),
+    path: Routes.Chat + "/:id",
+    Component: () => import("@/pages/next-chats/chat"),
   },
   {
     path: `${Routes.UserSetting}${Routes.Api}`,
-    Component: () => import('@/pages/user-setting/setting-api'),
+    Component: () => import("@/pages/user-setting/setting-api"),
     layout: false,
   },
   {
     path: Routes.UserSetting,
-    Component: () => import('@/pages/user-setting'),
+    Component: () => import("@/pages/user-setting"),
     layout: false,
     children: [
       {
@@ -191,7 +212,7 @@ const routeConfigOptions = [
       },
       {
         path: `${Routes.UserSetting}/profile`,
-        Component: () => import('@/pages/user-setting/profile'),
+        Component: () => import("@/pages/user-setting/profile"),
       },
       {
         path: `${Routes.UserSetting}${Routes.Model}`,
@@ -231,53 +252,53 @@ const routeConfigOptions = [
   },
   {
     path: Routes.AgentTemplates,
-    Component: () => import('@/pages/agents/agent-templates'),
+    Component: () => import("@/pages/agents/agent-templates"),
     layout: false,
   },
   {
     path: Routes.Root,
-    Component: () => import('@/layouts/root-layout'),
+    Component: () => import("@/layouts/root-layout"),
     children: [
       {
-        Component: () => import('@/layouts/nav-group-layout'),
+        Component: () => import("@/layouts/nav-group-layout"),
         children: [
           {
             path: Routes.Datasets,
-            Component: () => import('@/pages/datasets'),
+            Component: () => import("@/pages/datasets"),
           },
           {
             path: Routes.Memories,
-            Component: () => import('@/pages/memories'),
+            Component: () => import("@/pages/memories"),
           },
         ],
       },
       {
         path: Routes.DatasetBase,
-        Component: () => import('@/pages/dataset'),
+        Component: () => import("@/pages/dataset"),
         children: [
           {
             path: `${Routes.Dataset}/:id`,
-            Component: () => import('@/pages/dataset/dataset'),
+            Component: () => import("@/pages/dataset/dataset"),
           },
           {
             path: `${Routes.DatasetBase}${Routes.DatasetTesting}/:id`,
-            Component: () => import('@/pages/dataset/testing'),
+            Component: () => import("@/pages/dataset/testing"),
           },
           {
             path: `${Routes.DatasetBase}${Routes.KnowledgeGraph}/:id`,
-            Component: () => import('@/pages/dataset/knowledge-graph'),
+            Component: () => import("@/pages/dataset/knowledge-graph"),
           },
           {
             path: `${Routes.DatasetBase}${Routes.DataSetOverview}/:id`,
-            Component: () => import('@/pages/dataset/dataset-overview'),
+            Component: () => import("@/pages/dataset/dataset-overview"),
           },
           {
             path: `${Routes.DatasetBase}${Routes.DataSetSetting}/:id`,
-            Component: () => import('@/pages/dataset/setting'),
+            Component: () => import("@/pages/dataset/setting"),
           },
           {
             path: `${Routes.DatasetBase}${Routes.Compilation}/:id`,
-            Component: () => import('@/pages/dataset/compilation'),
+            Component: () => import("@/pages/dataset/compilation"),
           },
         ],
       },
@@ -285,67 +306,67 @@ const routeConfigOptions = [
         // The chunk page shows the (collapsed) primary sidebar like the
         // dataset pages it is entered from, so it lives under the root layout.
         path: `${Routes.ParsedResult}/chunks`,
-        Component: () => import('@/pages/chunk'),
+        Component: () => import("@/pages/chunk"),
       },
       {
-        Component: () => import('@/layouts/nav-group-layout'),
+        Component: () => import("@/layouts/nav-group-layout"),
         children: [
           {
             path: Routes.Chats,
-            Component: () => import('@/pages/next-chats'),
+            Component: () => import("@/pages/next-chats"),
           },
           {
             path: Routes.Searches,
-            Component: () => import('@/pages/next-searches'),
+            Component: () => import("@/pages/next-searches"),
           },
         ],
       },
       {
         path: `${Routes.Search}/:id`,
         layout: false,
-        Component: () => import('@/pages/next-search'),
+        Component: () => import("@/pages/next-search"),
       },
       {
         path: Routes.Agents,
-        Component: () => import('@/pages/agents'),
+        Component: () => import("@/pages/agents"),
       },
       {
         path: Routes.CompilationTemplatesEditNext,
         Component: () =>
-          import('@/pages/user-setting/compilation-templates/edit-next'),
+          import("@/pages/user-setting/compilation-templates/edit-next"),
       },
       {
         path: `${Routes.CompilationTemplatesEditNext}/:id`,
         Component: () =>
-          import('@/pages/user-setting/compilation-templates/edit-next'),
+          import("@/pages/user-setting/compilation-templates/edit-next"),
       },
       {
         path: `${Routes.Memory}`,
-        Component: () => import('@/pages/memory'),
+        Component: () => import("@/pages/memory"),
         children: [
           {
             path: `${Routes.Memory}/${Routes.MemoryMessage}/:id`,
-            Component: () => import('@/pages/memory/memory-message'),
+            Component: () => import("@/pages/memory/memory-message"),
           },
           {
             path: `${Routes.Memory}/${Routes.MemorySetting}/:id`,
-            Component: () => import('@/pages/memory/memory-setting'),
+            Component: () => import("@/pages/memory/memory-setting"),
           },
         ],
       },
       {
         path: Routes.Files,
-        Component: () => import('@/pages/files/layout'),
+        Component: () => import("@/pages/files/layout"),
         children: [
           {
             index: true,
-            Component: () => import('@/pages/files'),
+            Component: () => import("@/pages/files"),
           },
         ],
       },
       {
         path: Routes.Skills,
-        Component: () => import('@/pages/skills'),
+        Component: () => import("@/pages/skills"),
       },
       {
         path: Routes.Integrations,
@@ -354,34 +375,34 @@ const routeConfigOptions = [
         ),
       },
       {
-        Component: () => import('@/layouts/settings-page-layout'),
+        Component: () => import("@/layouts/settings-page-layout"),
         children: [
           {
             path: `${Routes.Integrations}${Routes.Model}`,
-            Component: () => import('@/pages/user-setting/setting-model'),
+            Component: () => import("@/pages/user-setting/setting-model"),
           },
           {
             path: `${Routes.Integrations}${Routes.DataSource}`,
-            Component: () => import('@/pages/user-setting/data-source'),
+            Component: () => import("@/pages/user-setting/data-source"),
           },
           {
             path: `${Routes.Integrations}${Routes.ChatChannel}`,
-            Component: () => import('@/pages/user-setting/chat-channel'),
+            Component: () => import("@/pages/user-setting/chat-channel"),
           },
           {
             path: `${Routes.Integrations}${Routes.Mcp}`,
-            Component: () => import('@/pages/user-setting/mcp'),
+            Component: () => import("@/pages/user-setting/mcp"),
           },
           {
             path: Routes.Team,
-            Component: () => import('@/pages/user-setting/setting-team'),
+            Component: () => import("@/pages/user-setting/setting-team"),
           },
         ],
       },
       {
         path: `${Routes.Integrations}${Routes.DataSource}${Routes.DataSourceDetailPage}`,
         Component: () =>
-          import('@/pages/user-setting/data-source/data-source-detail-page'),
+          import("@/pages/user-setting/data-source/data-source-detail-page"),
       },
       {
         path: `${Routes.UserSetting}${Routes.DataSource}${Routes.DataSourceDetailPage}`,
@@ -395,35 +416,35 @@ const routeConfigOptions = [
   },
   {
     path: `${Routes.SearchShare}`,
-    Component: () => import('@/pages/next-search/share'),
+    Component: () => import("@/pages/next-search/share"),
   },
   {
     path: Routes.Root,
-    Component: () => import('@/layouts/root-layout'),
+    Component: () => import("@/layouts/root-layout"),
     children: [
       {
         path: Routes.Agent,
         children: [
           {
             path: `${Routes.Agent}/:id`,
-            Component: () => import('@/pages/agent/layout'),
+            Component: () => import("@/pages/agent/layout"),
             children: [
               {
                 index: true,
-                Component: () => import('@/pages/agent'),
+                Component: () => import("@/pages/agent"),
               },
               {
                 path: Routes.AgentExplore,
-                Component: () => import('@/pages/agent/explore'),
+                Component: () => import("@/pages/agent/explore"),
                 errorElement: <FallbackComponent />,
               },
               {
                 path: Routes.AgentVersionHistory,
-                Component: () => import('@/pages/agent/version-history'),
+                Component: () => import("@/pages/agent/version-history"),
               },
               {
                 path: Routes.AgentSetting,
-                Component: () => import('@/pages/agent/setting'),
+                Component: () => import("@/pages/agent/setting"),
               },
             ],
           },
@@ -431,62 +452,62 @@ const routeConfigOptions = [
       },
       {
         path: `${Routes.Pipeline}/:id`,
-        Component: () => import('@/pages/builtin-pipeline'),
+        Component: () => import("@/pages/builtin-pipeline"),
       },
     ],
   },
   {
     path: `${Routes.AgentLogPage}/:id`,
-    Component: () => import('@/pages/agents/agent-log-page'),
+    Component: () => import("@/pages/agents/agent-log-page"),
   },
   {
     path: `${Routes.DataflowResult}`,
-    Component: () => import('@/pages/dataflow-result'),
+    Component: () => import("@/pages/dataflow-result"),
   },
   {
     path: Routes.Admin,
-    Component: () => import('@/pages/admin/layouts/root-layout'),
+    Component: () => import("@/pages/admin/layouts/root-layout"),
     children: [
       {
         path: Routes.Admin,
-        Component: () => import('@/pages/admin/login'),
+        Component: () => import("@/pages/admin/login"),
       },
       {
         path: Routes.Admin,
-        Component: () => import('@/pages/admin/layouts/authorized-layout'),
+        Component: () => import("@/pages/admin/layouts/authorized-layout"),
         children: [
           {
             path: `${Routes.AdminUserManagement}/:id`,
-            Component: () => import('@/pages/admin/user-detail'),
+            Component: () => import("@/pages/admin/user-detail"),
           },
           {
-            Component: () => import('@/pages/admin/layouts/navigation-layout'),
+            Component: () => import("@/pages/admin/layouts/navigation-layout"),
             children: [
               {
                 path: Routes.AdminServices,
-                Component: () => import('@/pages/admin/service-status'),
+                Component: () => import("@/pages/admin/service-status"),
               },
               {
                 path: Routes.AdminUserManagement,
-                Component: () => import('@/pages/admin/users'),
+                Component: () => import("@/pages/admin/users"),
               },
               {
                 path: Routes.AdminSandboxSettings,
-                Component: () => import('@/pages/admin/sandbox-settings'),
+                Component: () => import("@/pages/admin/sandbox-settings"),
               },
               ...(IS_ENTERPRISE
                 ? [
                     {
                       path: Routes.AdminWhitelist,
-                      Component: () => import('@/pages/admin/whitelist'),
+                      Component: () => import("@/pages/admin/whitelist"),
                     },
                     {
                       path: Routes.AdminRoles,
-                      Component: () => import('@/pages/admin/roles'),
+                      Component: () => import("@/pages/admin/roles"),
                     },
                     {
                       path: Routes.AdminMonitoring,
-                      Component: () => import('@/pages/admin/monitoring'),
+                      Component: () => import("@/pages/admin/monitoring"),
                     },
                   ]
                 : []),
@@ -514,7 +535,7 @@ const wrapRoutes = (routes: LazyRouteConfig[]): RouteObject[] =>
 const routeConfig = wrapRoutes(routeConfigOptions);
 
 const routers = createBrowserRouter(routeConfig, {
-  basename: import.meta.env.VITE_BASE_URL || '/',
+  basename: import.meta.env.VITE_BASE_URL || "/",
 });
 
 export { routers };

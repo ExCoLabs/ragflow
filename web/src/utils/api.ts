@@ -19,13 +19,15 @@ const restAPIv1 = `/api/v1`;
 
 export { restAPIv1, webAPI };
 
-import merge from 'lodash/merge';
-import apiPrivate from '@/ee/utils/api-private';
+import merge from "lodash/merge";
+import apiPrivate from "@/ee/utils/api-private";
 
 const apiEndpoints = {
   // user
   login: `${restAPIv1}/auth/login`,
   logout: `${restAPIv1}/auth/logout`,
+  loginChannels: `${restAPIv1}/auth/login/channels`,
+  loginChannel: (channel: string) => `${restAPIv1}/auth/login/${channel}`,
   register: `${restAPIv1}/users`,
   setting: `${restAPIv1}/users/me`,
   userInfo: `${restAPIv1}/users/me`,
@@ -167,9 +169,9 @@ const apiEndpoints = {
   dataSourceLogs: (id: string) => `${restAPIv1}/connectors/${id}/logs`,
   dataSourceDetail: (id: string) => `${restAPIv1}/connectors/${id}`,
   dataSourceTest: (id: string) => `${restAPIv1}/connectors/${id}/test`,
-  googleWebAuthStart: (type: 'google-drive' | 'gmail') =>
+  googleWebAuthStart: (type: "google-drive" | "gmail") =>
     `${restAPIv1}/connectors/google/oauth/web/start?type=${type}`,
-  googleWebAuthResult: (type: 'google-drive' | 'gmail') =>
+  googleWebAuthResult: (type: "google-drive" | "gmail") =>
     `${restAPIv1}/connectors/google/oauth/web/result?type=${type}`,
   boxWebAuthStart: () => `${restAPIv1}/connectors/box/oauth/web/start`,
   boxWebAuthResult: () => `${restAPIv1}/connectors/box/oauth/web/result`,
@@ -227,30 +229,30 @@ const apiEndpoints = {
     `${restAPIv1}/datasets/${datasetId}/skills`,
   getDatasetSkillPage: (datasetId: string, skillKwd: string) =>
     `${restAPIv1}/datasets/${datasetId}/skills/${skillKwd
-      .split('/')
+      .split("/")
       .map((s) => encodeURIComponent(s))
-      .join('/')}`,
+      .join("/")}`,
   deleteDatasetSkillTree: (datasetId: string) =>
     `${restAPIv1}/datasets/${datasetId}/skills`,
   deleteDatasetSkillPage: (datasetId: string, skillKwd: string) =>
     `${restAPIv1}/datasets/${datasetId}/skills/${skillKwd
-      .split('/')
+      .split("/")
       .map((s) => encodeURIComponent(s))
-      .join('/')}`,
+      .join("/")}`,
   getDatasetNav: (datasetId: string) =>
     `${restAPIv1}/datasets/${datasetId}/navigation`,
   getDatasetNavChildren: (datasetId: string, name: string) =>
     `${restAPIv1}/datasets/${datasetId}/navigation/${name
-      .split('/')
+      .split("/")
       .map((s) => encodeURIComponent(s))
-      .join('/')}/children`,
+      .join("/")}/children`,
   deleteDatasetNav: (datasetId: string) =>
     `${restAPIv1}/datasets/${datasetId}/navigation`,
   deleteDatasetNavNode: (datasetId: string, name: string) =>
     `${restAPIv1}/datasets/${datasetId}/navigation/${name
-      .split('/')
+      .split("/")
       .map((s) => encodeURIComponent(s))
-      .join('/')}`,
+      .join("/")}`,
   // data pipeline log
   fetchDataPipelineLog: (datasetId: string) =>
     `${restAPIv1}/datasets/${datasetId}/ingestions`,
@@ -275,7 +277,7 @@ const apiEndpoints = {
   compilationStatus: (datasetId: string) =>
     `${restAPIv1}/datasets/${datasetId}/compilation/status`,
   unbindPipelineTask: (datasetId: string, indexType: string, wipe?: boolean) =>
-    `${restAPIv1}/datasets/${datasetId}/${indexType.toLowerCase()}${wipe === false ? '?wipe=false' : ''}`,
+    `${restAPIv1}/datasets/${datasetId}/${indexType.toLowerCase()}${wipe === false ? "?wipe=false" : ""}`,
   getMetaData: (datasetId: string) =>
     `${restAPIv1}/datasets/${datasetId}/metadata/summary`,
   updateDocumentsMetadata: (datasetId: string) =>
@@ -441,11 +443,11 @@ const apiEndpoints = {
     filename?: string;
   }) => {
     const params = new URLSearchParams();
-    if (ext) params.set('ext', ext);
-    if (mimeType) params.set('mime_type', mimeType);
-    if (filename) params.set('filename', filename);
+    if (ext) params.set("ext", ext);
+    if (mimeType) params.set("mime_type", mimeType);
+    if (filename) params.set("filename", filename);
     const query = params.toString();
-    return `${restAPIv1}/agents/attachments/${docId}/preview${query ? `?${query}` : ''}`;
+    return `${restAPIv1}/agents/attachments/${docId}/preview${query ? `?${query}` : ""}`;
   },
   downloadFile: `${restAPIv1}/agents/download`,
   testWebhook: (id: string) => `${restAPIv1}/agents/${id}/webhook/test`,
