@@ -248,19 +248,32 @@ func (d *DatasetService) SearchDatasets(ctx context.Context, req *service.Search
 	if len(documentIDs) > 0 {
 		requestedDocIDs = append([]string(nil), documentIDs...)
 	}
-	docIDs, err := service.ListReadableDocumentIDs(ctx, datasetIDs, requestedDocIDs)
-	if err != nil {
-		return nil, fmt.Errorf("failed to resolve readable documents: %w", err)
+	// docScoped=false means no doc_id filter at all (whole datasets readable),
+	// as before the per-document ACL; an empty scoped list means no documents.
+	var docIDs []string
+	docScoped := true
+	if len(requestedDocIDs) == 0 {
+		allReadable, err := service.AllDocumentsReadable(ctx, datasetIDs)
+		if err != nil {
+			return nil, fmt.Errorf("failed to resolve readable documents: %w", err)
+		}
+		docScoped = !allReadable
+	}
+	if docScoped {
+		docIDs, err = service.ListReadableDocumentIDs(ctx, datasetIDs, requestedDocIDs)
+		if err != nil {
+			return nil, fmt.Errorf("failed to resolve readable documents: %w", err)
+		}
 	}
 	includeDatasetProducts := (req.IncludeCompiledChunks == nil || *req.IncludeCompiledChunks) && req.KnowledgeCompilationScope != "document"
-	if len(docIDs) == 0 && !includeDatasetProducts {
+	if docScoped && len(docIDs) == 0 && !includeDatasetProducts {
 		emptyLabels := map[string]float64{}
 		return &service.SearchDatasetsResponse{Chunks: []map[string]interface{}{}, DocAggs: []map[string]interface{}{}, Labels: &emptyLabels, Total: 0}, nil
 	}
 	var metaFilterDiagnostic *common.MetadataFilterDiagnostic
 	chunkMetaConfig := service.ChunkMetadataConfigForKBs(kbRecords)
 	var chunkMeta *common.ChunkMetaScope
-	if len(metadataFilter) > 0 && len(docIDs) > 0 {
+	if len(metadataFilter) > 0 && (!docScoped || len(docIDs) > 0) {
 		var filterChatRef *service.ChatModelRef
 		if service.MetaFilterNeedsLLM(metadataFilter) {
 			filterChatRef = newChatRef()
@@ -277,6 +290,7 @@ func (d *DatasetService) SearchDatasets(ctx context.Context, req *service.Search
 		// request keeps the document scope it came with.
 		if scope.DocIDs != nil {
 			docIDs = scope.DocIDs
+			docScoped = true
 		}
 		chunkMeta = scope.ChunkMeta
 		if diagnostic.Status != "disabled" {
@@ -295,7 +309,7 @@ func (d *DatasetService) SearchDatasets(ctx context.Context, req *service.Search
 			common.Info("metadata_boost ignored: chunk metadata is not active on every dataset of this request")
 		}
 	}
-	if len(docIDs) == 0 && !includeDatasetProducts {
+	if docScoped && len(docIDs) == 0 && !includeDatasetProducts {
 		emptyLabels := map[string]float64{}
 		return &service.SearchDatasetsResponse{Chunks: []map[string]interface{}{}, DocAggs: []map[string]interface{}{}, Labels: &emptyLabels, Total: 0, MetaFilter: metaFilterDiagnostic}, nil
 	}
@@ -361,7 +375,7 @@ func (d *DatasetService) SearchDatasets(ctx context.Context, req *service.Search
 			Language:                   entity.KnowledgebasesLanguage(kbRecords),
 		}
 		retrievalReq.Filter = knowledgeCompilationFilter(req.IncludeCompiledChunks, req.KnowledgeCompilationScope)
-		if includeDatasetProducts {
+		if includeDatasetProducts && docScoped {
 			// Dataset artifacts use dataset IDs instead of source document IDs.
 			retrievalReq.DocIDs = append(slices.Clone(docIDs), datasetIDs...)
 		}

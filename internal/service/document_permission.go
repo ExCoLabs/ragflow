@@ -29,6 +29,12 @@ func ListReadableDocumentIDs(ctx context.Context, datasetIDs, candidateIDs []str
 	return permission.ListReadableDocumentIDs(ctx, dao.DB, datasetIDs, candidateIDs)
 }
 
+// AllDocumentsReadable reports whether the current user reads every document
+// of every dataset, so callers may skip the per-document ID filter.
+func AllDocumentsReadable(ctx context.Context, datasetIDs []string) (bool, error) {
+	return permission.AllDocumentsReadable(ctx, dao.DB, datasetIDs)
+}
+
 // PrepareDocumentWriteCheck batches authorization for documents in one dataset.
 // The returned checker preserves individual errors for denied or missing rows.
 func PrepareDocumentWriteCheck(ctx context.Context, datasetID string, documentIDs []string, datasetOperation, documentOperation permission.Operation) func(string) error {

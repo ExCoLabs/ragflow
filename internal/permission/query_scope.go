@@ -75,10 +75,13 @@ func (s QueryScope) Intersect(other QueryScope) QueryScope {
 // documents; a non-nil empty list matches no documents.
 func ListReadableDocumentIDs(ctx context.Context, db *gorm.DB, datasetIDs, candidateIDs []string) ([]string, error) {
 	checker := NewDatabaseChecker(db)
-	if batch, ok := checker.policy.(interface {
-		documentReadScope(context.Context, []string) (QueryScope, error)
-	}); ok {
-		ids := make([]string, 0, len(datasetIDs))
+	batch, ok := checker.policy.(interface {
+		documentReadScope(context.Context, []string) (QueryScope, bool, error)
+	})
+	var scope QueryScope
+	var ids []string
+	if ok {
+		ids = make([]string, 0, len(datasetIDs))
 		for _, id := range datasetIDs {
 			ids = append(ids, strings.TrimSpace(id))
 		}
@@ -89,10 +92,13 @@ func ListReadableDocumentIDs(ctx context.Context, db *gorm.DB, datasetIDs, candi
 			}
 			return nil, nil
 		}
-		scope, err := batch.documentReadScope(ctx, ids)
+		var err error
+		scope, ok, err = batch.documentReadScope(ctx, ids)
 		if err != nil {
 			return nil, err
 		}
+	}
+	if ok {
 		if candidateIDs != nil && len(candidateIDs) == 0 {
 			return []string{}, nil
 		}
