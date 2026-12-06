@@ -145,6 +145,7 @@ func TestFilterArgsConfig(t *testing.T) {
 		"bad max_conditions": map[string]any{"keys": []any{"phase"}, "max_conditions": 0},
 		"unknown option":     map[string]any{"keys": []any{"phase"}, "logic": "or"},
 		"bad list_values":    map[string]any{"keys": []any{map[string]any{"key": "phase", "list_values": "no"}}},
+		"bad fold_values":    map[string]any{"keys": []any{map[string]any{"key": "phase", "fold_values": 1}}},
 	} {
 		params := explicitToolParams()
 		params["filter_args"] = filterArgs
@@ -165,9 +166,13 @@ func TestFilterArgsUnlistedKeys(t *testing.T) {
 	params := explicitToolParams()
 	params["filter_args"] = map[string]any{"keys": []any{
 		map[string]any{"key": "phase", "ops": []any{"in"}},
-		map[string]any{"key": "path_search", "ops": []any{"contains"}, "list_values": false},
+		map[string]any{"key": "path_search", "ops": []any{"contains"}, "list_values": false, "fold_values": true},
 	}}
 	retrieval := buildExplicitTool(t, params)
+	condition, problem := retrieval.defaults.FilterArgs.parseModelFilter(map[string]any{"key": "path_search", "op": "contains", "value": " Statika/ŠTÚDIA "})
+	if problem != "" || condition["value"] != "statika/studia" {
+		t.Fatalf("folded condition = %v %q", condition, problem)
+	}
 	if got := retrieval.defaults.FilterArgs.keyNames(); !reflect.DeepEqual(got, []string{"phase", "path_search"}) {
 		t.Fatalf("filterable keys = %v", got)
 	}

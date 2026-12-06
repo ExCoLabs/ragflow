@@ -60,6 +60,9 @@ type filterKeyConfig struct {
 	// Unlisted keeps the key out of the values tool: free-text keys such as a
 	// source path have too many values to list and are matched with contains.
 	Unlisted bool
+	// FoldValues lower-cases the model's values and strips their diacritics,
+	// for keys whose values the dataset stores that way.
+	FoldValues bool
 }
 
 // filterArgsConfig is the parsed filter_args node param.
@@ -110,13 +113,18 @@ func parseFilterArgs(raw any) (*filterArgsConfig, error) {
 				}
 				entry.Unlisted = !listed
 			}
+			if rawFold, exists := typed["fold_values"]; exists {
+				if entry.FoldValues, ok = rawFold.(bool); !ok {
+					return nil, fmt.Errorf("filter_args key %q: fold_values must be a boolean", entry.Key)
+				}
+			}
 			if rawOps, exists := typed["ops"]; exists {
 				if ops, ok = rawOps.([]any); !ok {
 					return nil, fmt.Errorf("filter_args key %q: ops must be a list", entry.Key)
 				}
 			}
 		default:
-			return nil, fmt.Errorf("filter_args keys must be strings or {key, ops, description, list_values} objects")
+			return nil, fmt.Errorf("filter_args keys must be strings or {key, ops, description, list_values, fold_values} objects")
 		}
 		entry.Key = strings.TrimSpace(entry.Key)
 		if entry.Key == "" || len(entry.Key) > maxFilterKeyLength || seen[entry.Key] {
@@ -348,6 +356,11 @@ func (c *filterArgsConfig) parseModelFilter(item map[string]any) (map[string]any
 	values, problem := modelFilterValues(rawValue)
 	if problem != "" {
 		return nil, problem
+	}
+	if entry.FoldValues {
+		for i, value := range values {
+			values[i] = foldMetadataValue(value)
+		}
 	}
 	if op == "in" {
 		list := make([]any, len(values))
