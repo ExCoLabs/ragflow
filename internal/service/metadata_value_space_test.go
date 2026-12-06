@@ -69,7 +69,7 @@ type aggregatingDocEngine struct {
 	gotKBIDs    []string
 }
 
-func (e *aggregatingDocEngine) MetaValueSpace(_ context.Context, tenantID string, kbIDs []string) (map[string][]interface{}, error) {
+func (e *aggregatingDocEngine) MetaValueSpace(_ context.Context, tenantID string, kbIDs, _ []string) (map[string][]interface{}, error) {
 	e.gotTenantID = tenantID
 	e.gotKBIDs = kbIDs
 	if e.err != nil {
@@ -127,7 +127,7 @@ type perTenantDocEngine struct {
 	calls  map[string][]string
 }
 
-func (e *perTenantDocEngine) MetaValueSpace(_ context.Context, tenantID string, kbIDs []string) (map[string][]interface{}, error) {
+func (e *perTenantDocEngine) MetaValueSpace(_ context.Context, tenantID string, kbIDs, _ []string) (map[string][]interface{}, error) {
 	if e.calls == nil {
 		e.calls = map[string][]string{}
 	}

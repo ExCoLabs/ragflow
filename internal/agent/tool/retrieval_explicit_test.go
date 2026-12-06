@@ -144,6 +144,7 @@ func TestFilterArgsConfig(t *testing.T) {
 		"empty key":          map[string]any{"keys": []any{" "}},
 		"bad max_conditions": map[string]any{"keys": []any{"phase"}, "max_conditions": 0},
 		"unknown option":     map[string]any{"keys": []any{"phase"}, "logic": "or"},
+		"bad list_values":    map[string]any{"keys": []any{map[string]any{"key": "phase", "list_values": "no"}}},
 	} {
 		params := explicitToolParams()
 		params["filter_args"] = filterArgs
@@ -155,6 +156,41 @@ func TestFilterArgsConfig(t *testing.T) {
 	params["retrieval_from"] = "memory"
 	if _, err := BuildByName("retrieval", params); err == nil {
 		t.Error("filter_args was accepted on memory retrieval")
+	}
+}
+
+// A key with list_values=false can be filtered on but not listed: the value
+// lister leaves it out, and without listable keys there is no value lister.
+func TestFilterArgsUnlistedKeys(t *testing.T) {
+	params := explicitToolParams()
+	params["filter_args"] = map[string]any{"keys": []any{
+		map[string]any{"key": "phase", "ops": []any{"in"}},
+		map[string]any{"key": "path_search", "ops": []any{"contains"}, "list_values": false},
+	}}
+	retrieval := buildExplicitTool(t, params)
+	if got := retrieval.defaults.FilterArgs.keyNames(); !reflect.DeepEqual(got, []string{"phase", "path_search"}) {
+		t.Fatalf("filterable keys = %v", got)
+	}
+	companions := retrieval.CompanionTools()
+	if len(companions) != 1 {
+		t.Fatalf("companions = %d, want the value lister", len(companions))
+	}
+	info, _ := companions[0].Info(t.Context())
+	keyParam := info.ParamsOneOf
+	raw, _ := json.Marshal(keyParam)
+	if strings.Contains(string(raw), `"path_search"`) {
+		t.Fatalf("value lister offers the unlisted key: %s", raw)
+	}
+	out, err := companions[0].(*MetadataValuesTool).InvokableRun(t.Context(), `{"key":"path_search"}`)
+	if err != nil || !strings.Contains(out, "cannot be listed") {
+		t.Fatalf("listing an unlisted key: %s %v", out, err)
+	}
+
+	params["filter_args"] = map[string]any{"keys": []any{
+		map[string]any{"key": "path_search", "ops": []any{"contains"}, "list_values": false},
+	}}
+	if companions := buildExplicitTool(t, params).CompanionTools(); len(companions) != 0 {
+		t.Fatalf("companions = %d, want none without listable keys", len(companions))
 	}
 }
 

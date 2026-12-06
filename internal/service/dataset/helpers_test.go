@@ -552,3 +552,21 @@ func TestPreserveDatasetParserConfigState_UsesValidIncomingMap(t *testing.T) {
 		t.Fatalf("expected incoming_field to be used, got %#v", meta["metadata"])
 	}
 }
+
+// listed is kept only when the request sets it, so existing configs are unchanged.
+func TestNormalizeMetadataConfigFields_Listed(t *testing.T) {
+	unlisted := false
+	got, err := normalizeMetadataConfigFields([]service.MetadataConfigField{
+		{Key: "path", Type: "string", Listed: &unlisted},
+		{Key: "phase", Type: "string"},
+	}, "metadata")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if listed, ok := got[0]["listed"]; !ok || listed != false {
+		t.Fatalf("path = %v, want listed=false", got[0])
+	}
+	if _, ok := got[1]["listed"]; ok {
+		t.Fatalf("phase = %v, want no listed attribute", got[1])
+	}
+}

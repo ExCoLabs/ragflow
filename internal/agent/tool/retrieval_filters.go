@@ -47,8 +47,8 @@ const (
 )
 
 // explicitFilterOps are the operators a tool may open to the model. Negations
-// are left out on purpose: `not in` / `≠` cannot be pushed down for list-valued
-// metadata and fall to the result-window limited in-memory filter.
+// are left out on purpose: `not in` / `≠` cannot be answered by the metadata
+// index for list-valued metadata, so they are refused.
 var explicitFilterOps = []string{"=", "in", "contains"}
 
 var explicitFilterOpAliases = map[string]string{"==": "=", "is": "="}
@@ -57,6 +57,9 @@ type filterKeyConfig struct {
 	Key         string
 	Ops         []string
 	Description string
+	// Unlisted keeps the key out of the values tool: free-text keys such as a
+	// source path have too many values to list and are matched with contains.
+	Unlisted bool
 }
 
 // filterArgsConfig is the parsed filter_args node param.
@@ -100,13 +103,20 @@ func parseFilterArgs(raw any) (*filterArgsConfig, error) {
 		case map[string]any:
 			entry.Key, _ = typed["key"].(string)
 			entry.Description, _ = typed["description"].(string)
+			if rawList, exists := typed["list_values"]; exists {
+				listed, ok := rawList.(bool)
+				if !ok {
+					return nil, fmt.Errorf("filter_args key %q: list_values must be a boolean", entry.Key)
+				}
+				entry.Unlisted = !listed
+			}
 			if rawOps, exists := typed["ops"]; exists {
 				if ops, ok = rawOps.([]any); !ok {
 					return nil, fmt.Errorf("filter_args key %q: ops must be a list", entry.Key)
 				}
 			}
 		default:
-			return nil, fmt.Errorf("filter_args keys must be strings or {key, ops, description} objects")
+			return nil, fmt.Errorf("filter_args keys must be strings or {key, ops, description, list_values} objects")
 		}
 		entry.Key = strings.TrimSpace(entry.Key)
 		if entry.Key == "" || len(entry.Key) > maxFilterKeyLength || seen[entry.Key] {
@@ -158,6 +168,14 @@ func (c *filterArgsConfig) key(name string) (filterKeyConfig, bool) {
 	return filterKeyConfig{}, false
 }
 
+// listed is the configuration the values tool offers: the keys whose values
+// may be listed.
+func (c *filterArgsConfig) listed() *filterArgsConfig {
+	out := *c
+	out.Keys = slices.DeleteFunc(slices.Clone(c.Keys), func(entry filterKeyConfig) bool { return entry.Unlisted })
+	return &out
+}
+
 func (c *filterArgsConfig) keyNames() []string {
 	names := make([]string, 0, len(c.Keys))
 	for _, entry := range c.Keys {
@@ -174,6 +192,9 @@ func (c *filterArgsConfig) describeKeys() string {
 		part := fmt.Sprintf("%s (%s)", entry.Key, strings.Join(entry.Ops, ", "))
 		if entry.Description != "" {
 			part += " — " + entry.Description
+		}
+		if entry.Unlisted {
+			part += " — free text, its values are not listed"
 		}
 		parts = append(parts, part)
 	}

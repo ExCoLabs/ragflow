@@ -35,7 +35,7 @@ type countingDocEngine struct {
 	gotDocIDs []string
 }
 
-func (e *countingDocEngine) MetaValueCounts(_ context.Context, _ string, kbIDs, docIDs []string) ([]types.MetaValueCount, error) {
+func (e *countingDocEngine) MetaValueCounts(_ context.Context, _ string, kbIDs, docIDs, _ []string) ([]types.MetaValueCount, error) {
 	e.gotKBIDs, e.gotDocIDs = kbIDs, docIDs
 	return e.rows, e.err
 }

@@ -562,12 +562,16 @@ func normalizeMetadataConfigFields(fields []service.MetadataConfigField, fieldNa
 		if field.Description != nil && len(*field.Description) > 65535 {
 			return nil, fmt.Errorf("%s[%d].description should have at most 65535 characters", fieldName, i)
 		}
-		normalizedFields = append(normalizedFields, map[string]interface{}{
+		normalized := map[string]interface{}{
 			"key":         key,
 			"type":        fieldType,
 			"description": field.Description,
 			"enum":        field.Enum,
-		})
+		}
+		if field.Listed != nil {
+			normalized["listed"] = *field.Listed
+		}
+		normalizedFields = append(normalizedFields, normalized)
 	}
 	return normalizedFields, nil
 }
