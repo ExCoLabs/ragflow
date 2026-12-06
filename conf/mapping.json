@@ -163,7 +163,10 @@
           "mapping": {
             "type": "dense_vector",
             "index": true,
-            "similarity": "cosine"
+            "similarity": "cosine",
+            "index_options": {
+              "type": "int8_hnsw"
+            }
           }
         }
       },
