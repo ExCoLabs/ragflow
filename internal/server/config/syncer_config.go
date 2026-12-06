@@ -34,8 +34,11 @@ type SyncerConfig struct {
 }
 
 func (c *Config) ParseSyncerConfig(v *viper.Viper) error {
-	// Default Syncer config
+	// Default Syncer config. Deployments with their own service_conf template
+	// (archa) have no file_syncer section; 0 would crash-loop --syncer.
 	c.syncer.MaxConcurrentSyncs = 5
+	c.syncer.Host = "0.0.0.0"
+	c.syncer.Port = 9384
 
 	if !v.IsSet("file_syncer") {
 		return nil
