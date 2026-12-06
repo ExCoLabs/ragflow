@@ -86,8 +86,11 @@ func NewEngine(ctx context.Context, esConfig config.ElasticsearchConfig) (*Engin
 		return nil, fmt.Errorf("failed to create chunk index template: %w", err)
 	}
 	// Template for doc_meta indices (ragflow_doc_meta_*) - priority 2 (higher than ragflow_*)
-	if err = engine.CreateIndexTemplate(newCtx, "ragflow_doc_meta_mapping", "ragflow_doc_meta_*", "doc_meta_es_mapping.json", 2); err != nil {
+	if err = engine.CreateIndexTemplate(newCtx, "ragflow_doc_meta_mapping", docMetaIndexPattern, "doc_meta_es_mapping.json", 2); err != nil {
 		return nil, fmt.Errorf("failed to create doc_meta index template: %w", err)
+	}
+	if err = engine.SyncDocMetaDynamicTemplates(newCtx); err != nil {
+		return nil, fmt.Errorf("failed to update existing doc_meta indices: %w", err)
 	}
 
 	return engine, nil

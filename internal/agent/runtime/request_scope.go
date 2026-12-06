@@ -18,6 +18,19 @@ type scopeCondition struct {
 	Value []string `json:"value"`
 }
 
+// filterCondition is the condition as a manual meta_data_filter entry: "in"
+// takes the value list, "contains" its one substring.
+func (c scopeCondition) filterCondition() map[string]any {
+	if c.Op == "contains" {
+		return map[string]any{"key": c.Key, "op": c.Op, "value": c.Value[0]}
+	}
+	values := make([]any, len(c.Value))
+	for i, value := range c.Value {
+		values[i] = value
+	}
+	return map[string]any{"key": c.Key, "op": c.Op, "value": values}
+}
+
 type RequestScope struct {
 	datasets   []string
 	conditions []scopeCondition
@@ -75,8 +88,14 @@ func ParseRequestScope(raw json.RawMessage) (*RequestScope, error) {
 		}
 	}
 	for _, condition := range *input.Manual {
-		if !scopeMetadataKey.MatchString(condition.Key) || condition.Op != "in" || len(condition.Value) == 0 || len(condition.Value) > 256 {
-			return nil, fmt.Errorf("meta_data_filter conditions require a metadata key, op=in and 1..256 string values")
+		if !scopeMetadataKey.MatchString(condition.Key) || len(condition.Value) == 0 {
+			return nil, fmt.Errorf("meta_data_filter conditions require a metadata key and a value")
+		}
+		switch {
+		case condition.Op == "in" && len(condition.Value) <= 256:
+		case condition.Op == "contains" && len(condition.Value) == 1:
+		default:
+			return nil, fmt.Errorf("meta_data_filter conditions require op=in with 1..256 values or op=contains with one value")
 		}
 		for _, value := range condition.Value {
 			if strings.TrimSpace(value) == "" || len(value) > 512 || strings.ContainsRune(value, 0) {
@@ -146,11 +165,7 @@ func (s *RequestScope) filterWithDropped(dropped int) map[string]any {
 		if omit[condition.Key] {
 			continue
 		}
-		values := make([]any, len(condition.Value))
-		for i, value := range condition.Value {
-			values[i] = value
-		}
-		conditions = append(conditions, map[string]any{"key": condition.Key, "op": condition.Op, "value": values})
+		conditions = append(conditions, condition.filterCondition())
 	}
 	if len(conditions) == 0 {
 		return nil
@@ -215,11 +230,7 @@ func (s *RequestScope) FilterDropping(keys []string) (map[string]any, []string) 
 			}
 			continue
 		}
-		values := make([]any, len(condition.Value))
-		for i, value := range condition.Value {
-			values[i] = value
-		}
-		conditions = append(conditions, map[string]any{"key": condition.Key, "op": condition.Op, "value": values})
+		conditions = append(conditions, condition.filterCondition())
 	}
 	var filter map[string]any
 	if len(conditions) > 0 {
@@ -245,11 +256,7 @@ func (s *RequestScope) Filter() map[string]any {
 	}
 	conditions := make([]any, 0, len(s.conditions))
 	for _, condition := range s.conditions {
-		values := make([]any, len(condition.Value))
-		for i, value := range condition.Value {
-			values[i] = value
-		}
-		conditions = append(conditions, map[string]any{"key": condition.Key, "op": condition.Op, "value": values})
+		conditions = append(conditions, condition.filterCondition())
 	}
 	return map[string]any{"method": "manual", "logic": "and", "manual": conditions}
 }

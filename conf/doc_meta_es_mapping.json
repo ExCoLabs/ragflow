@@ -11,6 +11,23 @@
       "enabled": true
     },
     "dynamic": "runtime",
+    "dynamic_templates": [
+      {
+        "meta_strings": {
+          "path_match": "meta_fields.*",
+          "match_mapping_type": "string",
+          "mapping": {
+            "type": "text",
+            "fields": {
+              "keyword": {
+                "type": "keyword",
+                "ignore_above": 8191
+              }
+            }
+          }
+        }
+      }
+    ],
     "properties": {
       "id": {
         "type": "keyword",

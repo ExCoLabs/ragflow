@@ -69,7 +69,7 @@ type aggregatingDocEngine struct {
 	gotKBIDs    []string
 }
 
-func (e *aggregatingDocEngine) MetaValueSpace(_ context.Context, tenantID string, kbIDs []string) (map[string][]interface{}, error) {
+func (e *aggregatingDocEngine) MetaValueSpace(_ context.Context, tenantID string, kbIDs, _ []string) (map[string][]interface{}, error) {
 	e.gotTenantID = tenantID
 	e.gotKBIDs = kbIDs
 	if e.err != nil {
@@ -127,7 +127,7 @@ type perTenantDocEngine struct {
 	calls  map[string][]string
 }
 
-func (e *perTenantDocEngine) MetaValueSpace(_ context.Context, tenantID string, kbIDs []string) (map[string][]interface{}, error) {
+func (e *perTenantDocEngine) MetaValueSpace(_ context.Context, tenantID string, kbIDs, _ []string) (map[string][]interface{}, error) {
 	if e.calls == nil {
 		e.calls = map[string][]string{}
 	}
@@ -347,7 +347,8 @@ func TestApplyMetaDataFilter_ShowsTheAggregatedValueSpace(t *testing.T) {
 	// What the capped scan saw: the late value is missing from it.
 	metas := common.MetaData{"phase": {"early": {"doc-1"}}}
 
-	ApplyMetaDataFilter(t.Context(), map[string]interface{}{"method": "auto"}, metas, "which phase?", chatModel, nil, []string{"kb-1"})
+	useMetaIndexDocs(t, metas)
+	mustApplyMetaDataFilter(t, t.Context(), map[string]interface{}{"method": "auto"}, "which phase?", chatModel, nil, []string{"kb-1"})
 
 	if driver.calls != 1 {
 		t.Fatalf("model calls: got %d, want 1", driver.calls)
@@ -370,7 +371,8 @@ func TestApplyMetaDataFilter_SkipsFilteringOnIncompleteValueSpace(t *testing.T) 
 				filter["semi_auto"] = []interface{}{"phase"}
 			}
 
-			docIDs := ApplyMetaDataFilter(t.Context(), filter, metas, "which phase?", chatModel, []string{"doc-1"}, []string{"kb-1"})
+			useMetaIndexDocs(t, metas)
+			docIDs := mustApplyMetaDataFilter(t, t.Context(), filter, "which phase?", chatModel, []string{"doc-1"}, []string{"kb-1"})
 
 			if driver.calls != 0 {
 				t.Errorf("the model was asked to pick from a partial value space (%d calls)", driver.calls)
@@ -382,19 +384,19 @@ func TestApplyMetaDataFilter_SkipsFilteringOnIncompleteValueSpace(t *testing.T) 
 	}
 }
 
-// When the value space cannot be read at all -- as opposed to incompletely --
-// the flattened metadata still feeds the prompt, so the filter keeps working.
-func TestApplyMetaDataFilter_FallsBackToFlattenedMetaOnLookupError(t *testing.T) {
+// A value space that cannot be read at all is treated like an incomplete one:
+// no filter is generated, rather than one from the result-window limited scan.
+func TestApplyMetaDataFilter_SkipsFilteringOnLookupError(t *testing.T) {
 	stubValueSpaceLoader(t, nil, errors.New("doc store unreachable"))
 	chatModel, driver := newCapturingFilterModel(t)
-	metas := common.MetaData{"phase": {"early": {"doc-1"}}}
+	useMetaIndexDocs(t, common.MetaData{"phase": {"early": {"doc-1"}}})
 
-	ApplyMetaDataFilter(t.Context(), map[string]interface{}{"method": "auto"}, metas, "which phase?", chatModel, nil, []string{"kb-1"})
+	docIDs := mustApplyMetaDataFilter(t, t.Context(), map[string]interface{}{"method": "auto"}, "which phase?", chatModel, []string{"doc-1"}, []string{"kb-1"})
 
-	if driver.calls != 1 {
-		t.Fatalf("model calls: got %d, want 1", driver.calls)
+	if driver.calls != 0 {
+		t.Fatalf("model calls: got %d, want 0", driver.calls)
 	}
-	if !strings.Contains(driver.system, "early") {
-		t.Errorf("the flattened metadata did not reach the prompt: %q", driver.system)
+	if docIDs != nil {
+		t.Errorf("got %v, want nil (no metadata narrowing)", docIDs)
 	}
 }

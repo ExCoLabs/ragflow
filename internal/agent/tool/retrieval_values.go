@@ -194,7 +194,7 @@ func (a *NLPRetrievalAdapter) listMetadataValues(ctx context.Context, db *gorm.D
 		entry := &metadataValuesEntry{scopeDocs: -1, requestScope: requested}
 		var docIDs []string
 		if filter != nil {
-			ids, err := a.resolveScope(ctx, filter, nil, datasets.kbIDs, "values", true)
+			ids, err := a.resolveHardScope(ctx, filter, nil, datasets.kbIDs, "values")
 			if err != nil {
 				return nil, err
 			}
@@ -243,7 +243,7 @@ type metadataValuesResult struct {
 
 // CompanionTools implements companionToolProvider.
 func (r *RetrievalTool) CompanionTools() []tool.BaseTool {
-	if r.defaults.FilterArgs == nil {
+	if r.defaults.FilterArgs == nil || len(r.defaults.FilterArgs.listed().Keys) == 0 {
 		return nil
 	}
 	return []tool.BaseTool{&MetadataValuesTool{retrieval: r}}
@@ -268,8 +268,8 @@ func (t *MetadataValuesTool) Info(_ context.Context) (*schema.ToolInfo, error) {
 		ParamsOneOf: schema.NewParamsOneOfByParams(map[string]*schema.ParameterInfo{
 			"key": {
 				Type:     schema.String,
-				Enum:     cfg.keyNames(),
-				Desc:     "The metadata key to list. " + cfg.describeKeys(),
+				Enum:     cfg.listed().keyNames(),
+				Desc:     "The metadata key to list. " + cfg.listed().describeKeys(),
 				Required: true,
 			},
 			"contains": {
@@ -299,8 +299,8 @@ func (t *MetadataValuesTool) InvokableRun(ctx context.Context, argumentsInJSON s
 		}
 	}
 	args.Key = strings.TrimSpace(args.Key)
-	if _, known := cfg.key(args.Key); !known {
-		return fail(fmt.Sprintf("Key %q cannot be listed; available keys: %s.", args.Key, strings.Join(cfg.keyNames(), ", ")))
+	if _, known := cfg.listed().key(args.Key); !known {
+		return fail(fmt.Sprintf("Key %q cannot be listed; available keys: %s.", args.Key, strings.Join(cfg.listed().keyNames(), ", ")))
 	}
 	conditions, problems := cfg.parseModelFilters(args.Filters)
 	if len(problems) > 0 {
@@ -334,7 +334,7 @@ func (t *MetadataValuesTool) InvokableRun(ctx context.Context, argumentsInJSON s
 		DatasetIDs: datasetIDs,
 		TenantID:   retrievalTenantID(ctx),
 		ProjectID:  projectID,
-		Keys:       cfg.keyNames(),
+		Keys:       cfg.listed().keyNames(),
 		Conditions: conditions,
 	})
 	if err != nil {

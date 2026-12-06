@@ -64,7 +64,8 @@ func TestApplyMetaDataScopeInactiveIsDocIDPath(t *testing.T) {
 		"boost":  map[string]interface{}{"method": "manual", "manual": []interface{}{map[string]interface{}{"key": "year", "op": "max"}}},
 	}
 	for _, cfg := range []*common.ChunkMetadataConfig{nil, {Enabled: true, Fields: []string{"dept"}}} {
-		scope := ApplyMetaDataScope(t.Context(), filter, scopeTestMetadata(), "q", nil, nil, nil, cfg)
+		useMetaIndex(t, scopeTestMetadata())
+		scope := mustApplyMetaDataScope(t, t.Context(), filter, "q", nil, nil, testKBIDs, cfg)
 		if !reflect.DeepEqual(scope.DocIDs, []string{"d1"}) || scope.ChunkMeta != nil {
 			t.Fatalf("cfg %+v: scope = %+v, want the doc-id path with no boost", cfg, scope)
 		}
@@ -85,7 +86,8 @@ func TestApplyMetaDataScopeManualOnChunkFields(t *testing.T) {
 			"max_total": 0.2,
 		},
 	}
-	scope := ApplyMetaDataScope(t.Context(), filter, scopeTestMetadata(), "q", nil, []string{"d9"}, nil, activeChunkMeta)
+	useMetaIndex(t, scopeTestMetadata())
+	scope := mustApplyMetaDataScope(t, t.Context(), filter, "q", nil, []string{"d9"}, testKBIDs, activeChunkMeta)
 	if !reflect.DeepEqual(scope.DocIDs, []string{"d9"}) {
 		t.Fatalf("a chunk-field filter keeps the base doc ids: %+v", scope)
 	}
@@ -104,7 +106,8 @@ func TestApplyMetaDataScopeManualFallsBackToDocIDs(t *testing.T) {
 		"manual": []interface{}{map[string]interface{}{"key": "tag", "op": "=", "value": "nope"}},
 		"boost":  map[string]interface{}{"method": "off", "manual": []interface{}{map[string]interface{}{"key": "year", "op": "max"}}},
 	}
-	scope := ApplyMetaDataScope(t.Context(), filter, scopeTestMetadata(), "q", nil, nil, nil, activeChunkMeta)
+	useMetaIndex(t, scopeTestMetadata())
+	scope := mustApplyMetaDataScope(t, t.Context(), filter, "q", nil, nil, testKBIDs, activeChunkMeta)
 	if !reflect.DeepEqual(scope.DocIDs, []string{NoMatchDocIDSentinel}) {
 		t.Fatalf("a key outside the whitelist uses doc ids; no match is the sentinel: %+v", scope)
 	}
@@ -119,7 +122,8 @@ func TestApplyMetaDataScopeAutoSplitsHardAndSoft(t *testing.T) {
 		{"key":"year","value":"2024","op":"=","strength":"soft"},
 		{"key":"tag","value":"x","op":"=","strength":"soft"}]}`)
 	filter := map[string]interface{}{"method": "auto", "boost": map[string]interface{}{"method": "auto", "auto_weight": 0.05}}
-	scope := ApplyMetaDataScope(t.Context(), filter, scopeTestMetadata(), "hr reports, preferably 2024", model, nil, nil, activeChunkMeta)
+	useMetaIndex(t, scopeTestMetadata())
+	scope := mustApplyMetaDataScope(t, t.Context(), filter, "hr reports, preferably 2024", model, nil, testKBIDs, activeChunkMeta)
 	if driver.calls != 1 {
 		t.Fatalf("filter and boost must share one LLM call, got %d", driver.calls)
 	}
@@ -148,7 +152,8 @@ func TestApplyMetaDataScopeSemiAutoBoostKeys(t *testing.T) {
 			"semi_auto": []interface{}{map[string]interface{}{"key": "year", "op": "≥", "weight": 0.2}, "dept"},
 		},
 	}
-	scope := ApplyMetaDataScope(t.Context(), filter, scopeTestMetadata(), "it since 2023", model, nil, nil, activeChunkMeta)
+	useMetaIndex(t, scopeTestMetadata())
+	scope := mustApplyMetaDataScope(t, t.Context(), filter, "it since 2023", model, nil, testKBIDs, activeChunkMeta)
 	if strings.Contains(driver.prompt, `"strength"`) {
 		t.Fatal("semi_auto boost must not ask for strength")
 	}
@@ -167,7 +172,8 @@ func TestApplyMetaDataScopeSemiAutoBoostKeys(t *testing.T) {
 func TestApplyMetaDataScopeLLMFilterMatchedNothing(t *testing.T) {
 	model, _ := newMetaFilterModel(`{"logic":"and","conditions":[{"key":"tag","value":"zzz","op":"="}]}`)
 	filter := map[string]interface{}{"method": "auto"}
-	scope := ApplyMetaDataScope(t.Context(), filter, scopeTestMetadata(), "q", model, nil, nil, activeChunkMeta)
+	useMetaIndex(t, scopeTestMetadata())
+	scope := mustApplyMetaDataScope(t, t.Context(), filter, "q", model, nil, testKBIDs, activeChunkMeta)
 	if scope.DocIDs != nil || scope.ChunkMeta != nil {
 		t.Fatalf("an LLM filter that matches nothing means no filter: %+v", scope)
 	}
@@ -240,7 +246,8 @@ func TestApplyMetaDataScopeBoostOnlyKeepsTheScope(t *testing.T) {
 		}},
 	}
 	for _, base := range [][]string{nil, {"d2"}} {
-		scope := ApplyMetaDataScope(t.Context(), filter, nil, "q", nil, base, nil, activeChunkMeta)
+		useMetaIndex(t, nil)
+		scope := mustApplyMetaDataScope(t, t.Context(), filter, "q", nil, base, testKBIDs, activeChunkMeta)
 		if !reflect.DeepEqual(scope.DocIDs, base) {
 			t.Fatalf("base %v: doc ids = %v", base, scope.DocIDs)
 		}

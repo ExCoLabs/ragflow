@@ -165,6 +165,8 @@ type MetadataConfigField struct {
 	Type        string   `json:"type"`
 	Description *string  `json:"description"`
 	Enum        []string `json:"enum"`
+	// Listed=false keeps the key out of value listings (common.MetadataFieldDef).
+	Listed *bool `json:"listed,omitempty"`
 }
 
 // MetadataConfigRequest mirrors PUT /datasets/:dataset_id/metadata/config.

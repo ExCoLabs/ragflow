@@ -26,7 +26,8 @@ func TestRequestScopeValidation(t *testing.T) {
 		`{"method":"manual","manual":[]} {}`,
 		`{"method":"manual","manual":[{"key":"project_id","op":"in","value":["2018_055"]}]}`,
 		`{"method":"manual","dataset_ids":["@begin.dataset"],"manual":[]}`,
-		`{"method":"manual","dataset_ids":["kb"],"manual":[{"key":"project_id","op":"contains","value":["2018_055"]}]}`,
+		`{"method":"manual","dataset_ids":["kb"],"manual":[{"key":"path_search","op":"contains","value":["a","b"]}]}`,
+		`{"method":"manual","dataset_ids":["kb"],"manual":[{"key":"project_id","op":"=","value":["2018_055"]}]}`,
 		`{"method":"manual","dataset_ids":["kb"],"manual":[{"key":"project_id","op":"in","value":"2018_055"}]}`,
 		`{"method":"manual","dataset_ids":["kb"],"manual":[{"key":"project_id","op":"in","value":[]}]}`,
 		`{"method":"manual","dataset_ids":["kb"],"manual":[{"key":"project_id","op":"in","value":[1]}]}`,
@@ -43,6 +44,19 @@ func TestRequestScopeValidation(t *testing.T) {
 	}
 	if scope, err := ParseRequestScope(nil); scope != nil || err != nil {
 		t.Fatalf("absent filter changed legacy behavior: %v %v", scope, err)
+	}
+}
+
+// "contains" narrows by one substring, e.g. a folder of the source path; the
+// filter carries it as a string, not a list.
+func TestRequestScopeContainsCondition(t *testing.T) {
+	scope := mustRequestScope(t, `{"method":"manual","dataset_ids":["kb"],"manual":[{"key":"project_id","op":"in","value":["2018_055"]},{"key":"path_search","op":"contains","value":["statika/rp"]}]}`)
+	want := []any{
+		map[string]any{"key": "project_id", "op": "in", "value": []any{"2018_055"}},
+		map[string]any{"key": "path_search", "op": "contains", "value": "statika/rp"},
+	}
+	if got := scope.Filter()["manual"]; !reflect.DeepEqual(got, want) {
+		t.Fatalf("filter = %v, want %v", got, want)
 	}
 }
 

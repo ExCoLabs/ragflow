@@ -120,14 +120,16 @@ func TestMetadataSearchTool_MatchViaPushdown(t *testing.T) {
 	}
 }
 
-func TestMetadataSearchTool_FallbackMetaFilter(t *testing.T) {
+// A filter the metadata index cannot answer is reported, not evaluated over the
+// flattened scan (which covers only the doc store's result window).
+func TestMetadataSearchTool_NoFlattenedFallback(t *testing.T) {
 	svc := &fakeMetadataService{
 		fields: []common.MetadataFieldDef{{Key: "author", Type: "string"}},
 		metas:  common.MetaData{"author": {"Zhang San": []string{"doc1"}}},
 	}
 	r := runMetadataSearch(t, svc, `{"filters":[{"key":"author","op":"contains","value":"Zhang"}]}`)
-	if len(r.DocIDs) != 1 || r.DocIDs[0] != "doc1" {
-		t.Fatalf("fallback failed, want [doc1], got %v", r.DocIDs)
+	if len(r.DocIDs) != 0 || !strings.Contains(r.Note, "could not be evaluated") {
+		t.Fatalf("want no documents and the unresolved note, got %v %q", r.DocIDs, r.Note)
 	}
 }
 

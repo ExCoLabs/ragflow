@@ -310,12 +310,12 @@ func (s *OpenAIChatService) OpenAIChatCompletions(c *gin.Context, userID, chatID
 				kbIDs = append(kbIDs, id)
 			}
 		}
-		metas, mdErr := s.pipeline.MetadataSvc.GetFlattedMetaByKBs(ctx, kbIDs)
+		var mdErr error
+		docIDsStr, mdErr = MetadataConditionToDocIDs(ctx, kbIDs, openaiReq.MetadataCondition)
 		if mdErr != nil {
-			s.writeDataError(c, fmt.Errorf("metadata_condition: load metadata: %w", mdErr).Error())
+			s.writeDataError(c, fmt.Errorf("metadata_condition: %w", mdErr).Error())
 			return
 		}
-		docIDsStr = MetadataConditionToDocIDs(metas, openaiReq.MetadataCondition)
 		common.Debug("metadata_condition filter ended", zap.String("doc_ids", docIDsStr))
 	}
 

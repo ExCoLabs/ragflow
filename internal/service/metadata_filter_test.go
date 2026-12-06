@@ -19,6 +19,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"sort"
 	"strings"
@@ -36,16 +37,14 @@ func TestApplyMetaDataFilterWithDiagnosticsGenerationErrors(t *testing.T) {
 				filter["semi_auto"] = []interface{}{"author"}
 			}
 			diagnostic := &common.MetadataFilterDiagnostic{}
-			docIDs := ApplyMetaDataFilterWithDiagnostics(
-				context.Background(),
+			useMetaIndex(t, common.MetaData{"author": {"Ada": {"doc-1"}}})
+			docIDs := mustApplyMetaDataFilterWithDiagnostics(t, context.Background(),
 				filter,
-				common.MetaData{"author": {"Ada": {"doc-1"}}},
 				"question",
 				nil,
 				[]string{"doc-1"},
-				nil,
-				diagnostic,
-			)
+				testKBIDs,
+				diagnostic)
 			// A generation error preserves the unfiltered base scope.
 			if len(docIDs) != 1 || docIDs[0] != "doc-1" {
 				t.Fatalf("docIDs = %v, want [doc-1]", docIDs)
@@ -169,7 +168,9 @@ func TestApplyMetaFilterSetValues(t *testing.T) {
 	}
 }
 
-func TestApplyMetaDataFilterManualNotInArray(t *testing.T) {
+// The metadata index cannot answer "not in" for documents holding several
+// values, and there is no in-memory fallback: the filter is refused.
+func TestApplyMetaDataFilterManualNotInIsRefused(t *testing.T) {
 	metas := common.MetaData{
 		"category": {"A": {"doc1"}, "B": {"doc2"}, "C": {"doc3"}},
 	}
@@ -177,10 +178,10 @@ func TestApplyMetaDataFilterManualNotInArray(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"method":"manual","manual":[{"key":"category","op":"not in","value":["A"]}]}`), &filter); err != nil {
 		t.Fatal(err)
 	}
-	// No dataset IDs means the request uses the in-memory filter.
-	got := ApplyMetaDataFilter(t.Context(), filter, metas, "", nil, []string{"doc1", "doc3"}, nil)
-	if !slices.Equal(got, []string{"doc3"}) {
-		t.Errorf("ApplyMetaDataFilter() = %v, want [doc3]", got)
+	useMetaIndex(t, metas)
+	got, err := ApplyMetaDataFilter(t.Context(), filter, "", nil, []string{"doc1", "doc3"}, testKBIDs)
+	if !errors.Is(err, ErrMetaFilterUnresolved) || got != nil {
+		t.Errorf("ApplyMetaDataFilter() = %v, %v; want ErrMetaFilterUnresolved", got, err)
 	}
 }
 
@@ -636,7 +637,8 @@ func TestApplyMetaDataFilter_SeparatesNoNarrowingFromNoMatch(t *testing.T) {
 				filter["semi_auto"] = []interface{}{"author"}
 			}
 
-			got := ApplyMetaDataFilter(t.Context(), filter, metas, "who wrote it?", chatModel, base, nil)
+			useMetaIndex(t, metas)
+			got := mustApplyMetaDataFilter(t, t.Context(), filter, "who wrote it?", chatModel, base, testKBIDs)
 
 			if driver.calls != 1 {
 				t.Fatalf("model calls: got %d, want 1", driver.calls)
@@ -654,7 +656,8 @@ func TestApplyMetaDataFilter_SeparatesNoNarrowingFromNoMatch(t *testing.T) {
 			"manual": []interface{}{map[string]interface{}{"key": "author", "op": "=", "value": "nobody"}},
 		}
 
-		got := ApplyMetaDataFilter(t.Context(), filter, metas, "", nil, base, nil)
+		useMetaIndex(t, metas)
+		got := mustApplyMetaDataFilter(t, t.Context(), filter, "", nil, base, testKBIDs)
 
 		if len(got) != 1 || got[0] != NoMatchDocIDSentinel {
 			t.Fatalf("got %v, want [%s]: the user asked for these exact conditions", got, NoMatchDocIDSentinel)
@@ -668,7 +671,8 @@ func TestApplyMetaDataFilter_SeparatesNoNarrowingFromNoMatch(t *testing.T) {
 			"manual": []interface{}{map[string]interface{}{"key": "author", "op": "=", "value": "Zhang San"}},
 		}
 
-		got := ApplyMetaDataFilter(t.Context(), filter, metas, "", nil, base, nil)
+		useMetaIndex(t, metas)
+		got := mustApplyMetaDataFilter(t, t.Context(), filter, "", nil, base, testKBIDs)
 
 		if len(got) != 1 || got[0] != "doc-1" {
 			t.Fatalf("got %v, want [doc-1]", got)

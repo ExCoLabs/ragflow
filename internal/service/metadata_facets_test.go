@@ -38,7 +38,7 @@ type facetingDocEngine struct {
 	gotDocIDs   []string
 }
 
-func (e *facetingDocEngine) MetaFacets(_ context.Context, tenantID, kbID string, docIDs []string) ([]types.MetaValueCount, int64, error) {
+func (e *facetingDocEngine) MetaFacets(_ context.Context, tenantID, kbID string, docIDs, _ []string) ([]types.MetaValueCount, int64, error) {
 	e.gotTenantID, e.gotKBID, e.gotDocIDs = tenantID, kbID, docIDs
 	return e.facets, e.carrying, e.err
 }

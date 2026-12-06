@@ -38,7 +38,7 @@ func metaValueCountsFixture(t *testing.T) *fakeMetaES {
 // distinct value it holds.
 func TestMetaValueCounts_WholeDatasets(t *testing.T) {
 	fake := metaValueCountsFixture(t)
-	counts, err := newMetaValuesEngine(t, fake).MetaValueCounts(t.Context(), "tenant-1", []string{"kb-1"}, nil)
+	counts, err := newMetaValuesEngine(t, fake).MetaValueCounts(t.Context(), "tenant-1", []string{"kb-1"}, nil, nil)
 	if err != nil {
 		t.Fatalf("MetaValueCounts: %v", err)
 	}
@@ -60,7 +60,7 @@ func TestMetaValueCounts_WholeDatasets(t *testing.T) {
 func TestMetaValueCounts_DocumentScope(t *testing.T) {
 	fake := metaValueCountsFixture(t)
 	eng := newMetaValuesEngine(t, fake)
-	counts, err := eng.MetaValueCounts(t.Context(), "tenant-1", []string{"kb-1"}, []string{"doc-1", "doc-2", "doc-4"})
+	counts, err := eng.MetaValueCounts(t.Context(), "tenant-1", []string{"kb-1"}, []string{"doc-1", "doc-2", "doc-4"}, nil)
 	if err != nil {
 		t.Fatalf("MetaValueCounts: %v", err)
 	}
@@ -70,7 +70,7 @@ func TestMetaValueCounts_DocumentScope(t *testing.T) {
 	}
 
 	searches := fake.searches
-	counts, err = eng.MetaValueCounts(t.Context(), "tenant-1", []string{"kb-1"}, []string{})
+	counts, err = eng.MetaValueCounts(t.Context(), "tenant-1", []string{"kb-1"}, []string{}, nil)
 	if err != nil || len(counts) != 0 {
 		t.Fatalf("empty scope: counts=%v err=%v", counts, err)
 	}
@@ -82,7 +82,7 @@ func TestMetaValueCounts_DocumentScope(t *testing.T) {
 func TestMetaValueCounts_RefusesPartialAnswers(t *testing.T) {
 	fake := metaValueCountsFixture(t)
 	fake.failedShards = 1
-	_, err := newMetaValuesEngine(t, fake).MetaValueCounts(t.Context(), "tenant-1", []string{"kb-1"}, nil)
+	_, err := newMetaValuesEngine(t, fake).MetaValueCounts(t.Context(), "tenant-1", []string{"kb-1"}, nil, nil)
 	if !errors.Is(err, types.ErrMetaValueSpaceIncomplete) {
 		t.Fatalf("err = %v, want ErrMetaValueSpaceIncomplete", err)
 	}

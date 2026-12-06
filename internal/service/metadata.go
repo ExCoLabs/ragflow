@@ -213,6 +213,19 @@ func (s *MetadataService) DeclaredMetadataFields(ctx context.Context, kbIDs []st
 	return out, nil
 }
 
+// unlistedMetaKeys are the keys kbIDs declare listed=false: value aggregations
+// leave them out.
+func (s *MetadataService) unlistedMetaKeys(ctx context.Context, kbIDs []string) []string {
+	if s.kbDAO == nil {
+		return nil
+	}
+	fields, err := s.DeclaredMetadataFields(ctx, kbIDs)
+	if err != nil {
+		return nil
+	}
+	return common.UnlistedMetadataKeys(fields)
+}
+
 // GetFlattedMetaByKBs returns flattened metadata in the format:
 // {field_name: {value: [doc_ids]}}
 func (s *MetadataService) GetFlattedMetaByKBs(ctx context.Context, kbIDs []string) (common.MetaData, error) {
@@ -303,14 +316,14 @@ func flattedMetaValue(value interface{}) (string, bool) {
 // metadata value space instead of scanning documents. Only the Elasticsearch
 // backend has one; values come back typed the way encoding/json decodes them.
 type metaValueSpaceProvider interface {
-	MetaValueSpace(ctx context.Context, tenantID string, kbIDs []string) (map[string][]interface{}, error)
+	MetaValueSpace(ctx context.Context, tenantID string, kbIDs, skipKeys []string) (map[string][]interface{}, error)
 }
 
 // metaFacetProvider is implemented by doc engines that can count the file
 // list's metadata facet with an aggregation instead of reading every
 // document's metadata. Only the Elasticsearch backend has one.
 type metaFacetProvider interface {
-	MetaFacets(ctx context.Context, tenantID, kbID string, docIDs []string) ([]types.MetaValueCount, int64, error)
+	MetaFacets(ctx context.Context, tenantID, kbID string, docIDs, skipKeys []string) ([]types.MetaValueCount, int64, error)
 }
 
 // GetMetadataFacets counts, among docIDs, how many documents hold each
@@ -330,7 +343,7 @@ func (s *MetadataService) GetMetadataFacets(ctx context.Context, kbID string, do
 	if err != nil {
 		return nil, 0, false, err
 	}
-	facets, carrying, err := provider.MetaFacets(ctx, tenantID, kbID, docIDs)
+	facets, carrying, err := provider.MetaFacets(ctx, tenantID, kbID, docIDs, s.unlistedMetaKeys(ctx, []string{kbID}))
 	if errors.Is(err, types.ErrMetaValueSpaceIncomplete) {
 		common.Warn("metadata facets came back incomplete; counting the documents instead", zap.String("kb_id", kbID), zap.Error(err))
 		return nil, 0, false, nil
@@ -381,8 +394,9 @@ func (s *MetadataService) GetMetaValueSpaceByKBs(ctx context.Context, kbIDs []st
 		return nil, err
 	}
 	merged := make(map[string]map[string]struct{})
+	unlisted := s.unlistedMetaKeys(ctx, kbIDs)
 	for _, group := range groups {
-		space, err := provider.MetaValueSpace(ctx, group.TenantID, group.KBIDs)
+		space, err := provider.MetaValueSpace(ctx, group.TenantID, group.KBIDs, unlisted)
 		if err != nil {
 			return nil, err
 		}
@@ -415,7 +429,7 @@ func (s *MetadataService) GetMetaValueSpaceByKBs(ctx context.Context, kbIDs []st
 // documents per metadata value with an aggregation. Only the Elasticsearch
 // backend has one.
 type metaValueCountProvider interface {
-	MetaValueCounts(ctx context.Context, tenantID string, kbIDs, docIDs []string) ([]types.MetaValueCount, error)
+	MetaValueCounts(ctx context.Context, tenantID string, kbIDs, docIDs, skipKeys []string) ([]types.MetaValueCount, error)
 }
 
 // GetMetaValueCountsByKBs counts, for each metadata key in keys, how many
@@ -471,8 +485,9 @@ func (s *MetadataService) GetMetaValueCountsByKBs(ctx context.Context, kbIDs, ke
 	if err != nil {
 		return nil, err
 	}
+	unlisted := s.unlistedMetaKeys(ctx, kbIDs)
 	for _, group := range groups {
-		rows, err := provider.MetaValueCounts(ctx, group.TenantID, group.KBIDs, docIDs)
+		rows, err := provider.MetaValueCounts(ctx, group.TenantID, group.KBIDs, docIDs, unlisted)
 		if err != nil {
 			return nil, err
 		}
@@ -489,23 +504,28 @@ func (s *MetadataService) GetMetaValueCountsByKBs(ctx context.Context, kbIDs, ke
 	return counts, nil
 }
 
-// FilterDocIDsByMetaPushdown runs ONLY the metadata-index push-down, which is the first
-// half of the agentic metadata_search pipeline (the caller falls back to
-// GetFlattedMetaByKBs + ApplyMetaFilter when the push-down is not viable).
-//
-// ok=false means the push-down is not viable or errored; ok=true with an empty slice is
-// the definitive "no document matches". That split is the engine's own contract
-// (engine.DocEngine.FilterDocIdsByMetaPushdown returns nil for "not viable"), surfaced
-// here so the caller does not have to reach into the engine itself.
-func (s *MetadataService) FilterDocIDsByMetaPushdown(ctx context.Context, kbIDs []string, filters []map[string]any, logic string) ([]string, bool) {
-	if s == nil || s.docEngine == nil || len(kbIDs) == 0 || len(filters) == 0 {
-		return nil, false
+// ResolveFilterDocIDs is ResolveMetaFilterDocIDs through this service's engine.
+func (s *MetadataService) ResolveFilterDocIDs(ctx context.Context, kbIDs []string, filters []map[string]any, logic string) ([]string, error) {
+	if s == nil || s.docEngine == nil {
+		return nil, fmt.Errorf("%w: no document engine", ErrMetaFilterUnresolved)
 	}
-	docIDs := s.docEngine.FilterDocIdsByMetaPushdown(ctx, dao.DB, kbIDs, filters, logic)
+	prepared, err := prepareMetaConditions(kbIDs, filters)
+	if err != nil {
+		return nil, err
+	}
+	docIDs := s.docEngine.FilterDocIdsByMetaPushdown(ctx, dao.DB, kbIDs, prepared, logic)
 	if docIDs == nil {
-		return nil, false
+		return nil, ErrMetaFilterUnresolved
 	}
-	return docIDs, true
+	return docIDs, nil
+}
+
+// FilterDocIDsByMetaPushdown is ResolveFilterDocIDs with ok=false for any
+// filter the index cannot answer; ok=true with an empty slice is the
+// definitive "no document matches".
+func (s *MetadataService) FilterDocIDsByMetaPushdown(ctx context.Context, kbIDs []string, filters []map[string]any, logic string) ([]string, bool) {
+	docIDs, err := s.ResolveFilterDocIDs(ctx, kbIDs, filters, logic)
+	return docIDs, err == nil
 }
 
 // CollectDocIDsByKB collects unique (kb_id, doc_id) pairs from chunks.
