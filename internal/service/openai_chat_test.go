@@ -18,6 +18,7 @@ package service
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -26,6 +27,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"ragflow/internal/common"
 	"ragflow/internal/entity"
 	"ragflow/internal/tokenizer"
 )
@@ -294,24 +296,35 @@ func TestOpenAI_SystemPrompt(t *testing.T) {
 // when metadata_condition is absent. Mirrors Python's `if
 // metadata_condition:` guard at openai_api.py:290 — nil → no filter.
 func TestOpenAI_MetadataConditionToDocIDs_NoCondition(t *testing.T) {
-	got := MetadataConditionToDocIDs(nil, nil)
-	if got != "" {
-		t.Fatalf("expected empty string for nil condition, got %q", got)
+	got, err := MetadataConditionToDocIDs(t.Context(), testKBIDs, nil)
+	if err != nil || got != "" {
+		t.Fatalf("expected empty string for nil condition, got %q, %v", got, err)
 	}
 }
 
-// TestOpenAI_MetadataConditionToDocIDs_NoKBs verifies that empty metadata
-// with non-empty conditions yields the "-999" sentinel — matching Python:
-// get_flatted_meta_by_kbs([]) returns {}, meta_filter() returns [], and the
-// `if conditions and not filtered_doc_ids` branch substitutes ["-999"].
-func TestOpenAI_MetadataConditionToDocIDs_NoKBs(t *testing.T) {
+// TestOpenAI_MetadataConditionToDocIDs_NoMatch verifies that conditions
+// matching no document yield the "-999" sentinel, as Python substitutes ["-999"]
+// in its `if conditions and not filtered_doc_ids` branch.
+func TestOpenAI_MetadataConditionToDocIDs_NoMatch(t *testing.T) {
+	useMetaIndex(t, common.MetaData{})
 	cond := map[string]interface{}{
 		"logic":      "and",
 		"conditions": []interface{}{map[string]interface{}{"name": "author", "comparison_operator": "is", "value": "x"}},
 	}
-	got := MetadataConditionToDocIDs(nil, cond)
-	if got != "-999" {
-		t.Fatalf("expected sentinel \"-999\" for empty metadata with conditions, got %q", got)
+	got, err := MetadataConditionToDocIDs(t.Context(), testKBIDs, cond)
+	if err != nil || got != "-999" {
+		t.Fatalf("expected sentinel \"-999\" for conditions matching nothing, got %q, %v", got, err)
+	}
+}
+
+// TestOpenAI_MetadataConditionToDocIDs_NoKBs verifies that conditions without
+// datasets to resolve them on are refused, not answered.
+func TestOpenAI_MetadataConditionToDocIDs_NoKBs(t *testing.T) {
+	cond := map[string]interface{}{
+		"conditions": []interface{}{map[string]interface{}{"name": "author", "comparison_operator": "is", "value": "x"}},
+	}
+	if _, err := MetadataConditionToDocIDs(t.Context(), nil, cond); !errors.Is(err, ErrMetaFilterUnresolved) {
+		t.Fatalf("err = %v, want ErrMetaFilterUnresolved", err)
 	}
 }
 

@@ -654,7 +654,12 @@ func (s *ChatPipelineService) AsyncChat(
 		// chunks, the filter and the metadata boost apply on those fields
 		// instead (chunkMetaScope).
 		var chunkMetaScope *common.ChunkMetaScope
-		docIDs, chunkMetaScope = s.chatMetadataScope(ctx, chat, questions[len(questions)-1], chatModel, docIDs, kbIDStrings(kbs), ChunkMetadataConfigForKBs(kbs))
+		var scopeErr error
+		docIDs, chunkMetaScope, scopeErr = s.chatMetadataScope(ctx, chat, questions[len(questions)-1], chatModel, docIDs, kbIDStrings(kbs), ChunkMetadataConfigForKBs(kbs))
+		if scopeErr != nil {
+			out <- AsyncChatResult{Answer: fmt.Sprintf("**ERROR**: %s", scopeErr.Error()), Final: true}
+			return
+		}
 
 		// keyword — extract top-N keywords from the question via LLM and
 		// append them to the question text to boost lexical retrieval recall.

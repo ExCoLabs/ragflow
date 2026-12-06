@@ -45,7 +45,8 @@ func TestApplyRequestMetaDataFilterReplacesChatFilter(t *testing.T) {
 
 	// The override runs through the chat's manual path: no LLM, and no match
 	// is the answer rather than a fallback to the whole dataset.
-	got := ApplyMetaDataFilter(t.Context(), *dialog.MetaDataFilter, scopeTestMetadata(), "q", nil, nil, nil)
+	useMetaIndex(t, scopeTestMetadata())
+	got := mustApplyMetaDataFilter(t, t.Context(), *dialog.MetaDataFilter, "q", nil, nil, testKBIDs)
 	if !reflect.DeepEqual(got, []string{"d1"}) {
 		t.Fatalf("doc ids = %v, want d1", got)
 	}
@@ -53,7 +54,8 @@ func TestApplyRequestMetaDataFilterReplacesChatFilter(t *testing.T) {
 		"method": "manual",
 		"manual": []interface{}{map[string]interface{}{"key": "dept", "op": "=", "value": "nope"}},
 	}
-	if got := ApplyMetaDataFilter(t.Context(), noMatch, scopeTestMetadata(), "q", nil, nil, nil); !reflect.DeepEqual(got, []string{NoMatchDocIDSentinel}) {
+	useMetaIndex(t, scopeTestMetadata())
+	if got := mustApplyMetaDataFilter(t, t.Context(), noMatch, "q", nil, nil, testKBIDs); !reflect.DeepEqual(got, []string{NoMatchDocIDSentinel}) {
 		t.Fatalf("doc ids = %v, want the no-match sentinel", got)
 	}
 }
@@ -65,7 +67,8 @@ func TestApplyRequestMetaDataFilterEmptyManualIsNoFilter(t *testing.T) {
 	if err := applyRequestMetaDataFilter(dialog, kwargs); err != nil {
 		t.Fatal(err)
 	}
-	if got := ApplyMetaDataFilter(t.Context(), *dialog.MetaDataFilter, scopeTestMetadata(), "q", nil, []string{"d9"}, nil); !reflect.DeepEqual(got, []string{"d9"}) {
+	useMetaIndex(t, scopeTestMetadata())
+	if got := mustApplyMetaDataFilter(t, t.Context(), *dialog.MetaDataFilter, "q", nil, []string{"d9"}, testKBIDs); !reflect.DeepEqual(got, []string{"d9"}) {
 		t.Fatalf("an empty manual list must leave the scope unfiltered, got %v", got)
 	}
 }

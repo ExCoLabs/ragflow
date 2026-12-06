@@ -20,12 +20,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"ragflow/internal/common"
 	"ragflow/internal/dao"
-	"ragflow/internal/engine"
-	"ragflow/internal/engine/types"
 	"ragflow/internal/entity"
 	"ragflow/internal/rag/prompts"
 	"ragflow/internal/tokenizer"
@@ -737,27 +734,26 @@ func metaFilterValues(value interface{}) []string {
 	}
 }
 
-// MetadataConditionToDocIDs applies metadata_condition against pre-loaded
-// metadata and returns a comma-separated doc ID string.
-// Returns "-999" when conditions are non-empty but match nothing.
-func MetadataConditionToDocIDs(metaData common.MetaData, metadataCondition map[string]interface{}) string {
-	if metadataCondition == nil {
-		return ""
-	}
+// MetadataConditionToDocIDs resolves metadata_condition on the doc metadata
+// index of kbIDs and returns a comma-separated doc ID string: "" when the
+// condition names nothing, "-999" when it matches no document.
+func MetadataConditionToDocIDs(ctx context.Context, kbIDs []string, metadataCondition map[string]interface{}) (string, error) {
 	input := common.ParseAndConvert(metadataCondition)
 	if input == nil {
-		return ""
+		return "", nil
 	}
-	filtered := common.MetaFilter(metaData, input)
-
-	rawConditions, _ := metadataCondition["conditions"].([]interface{})
-	if len(rawConditions) > 0 && len(filtered) == 0 {
-		return "-999"
+	conditions := make([]map[string]interface{}, 0, len(input.Conditions))
+	for _, c := range input.Conditions {
+		conditions = append(conditions, map[string]interface{}{"key": c.Key, "op": c.Operator, "value": c.Value})
+	}
+	filtered, err := ResolveMetaFilterDocIDs(ctx, kbIDs, conditions, input.Logic)
+	if err != nil {
+		return "", err
 	}
 	if len(filtered) == 0 {
-		return ""
+		return NoMatchDocIDSentinel, nil
 	}
-	return strings.Join(filtered, ",")
+	return strings.Join(filtered, ","), nil
 }
 
 // metaValueSpaceLoader reads the metadata value space the filter generator is
@@ -812,10 +808,6 @@ func metaKeyDescriptions(fields []common.MetadataFieldDef) map[string]string {
 // - semi_auto: generate conditions using selected metadata keys only via LLM
 // - manual: directly filter based on provided conditions
 //
-// When kbIDs is supplied, metadata filters are pushed down to the doc metadata
-// index (ES/Infinity) via FilterDocIdsByMetaPushdown instead of being evaluated
-// in-memory. The in-memory meta_filter path remains the fallback.
-//
 // The return value carries three distinct outcomes:
 //
 //   - nil -- no metadata narrowing. The filter produced no
@@ -831,18 +823,21 @@ func metaKeyDescriptions(fields []common.MetadataFieldDef) map[string]string {
 // nil must never be turned into the sentinel: that would answer "the metadata
 // was unusable" with "no documents exist", which is the one outcome the user
 // did not ask for.
+//
+// Conditions are resolved on the doc metadata index only. One it cannot answer
+// exactly is an error wrapping ErrMetaFilterUnresolved, never an unfiltered or
+// partial search.
 func ApplyMetaDataFilter(
 	ctx context.Context,
 	metaDataFilter map[string]interface{},
-	metaData common.MetaData,
 	question string,
 	chatModel *modelModule.ChatModel,
 	baseDocIDs []string,
 	kbIDs []string,
 	manualValueResolver ...ManualValueResolver,
-) []string {
+) ([]string, error) {
 	return ApplyMetaDataFilterWithDiagnostics(
-		ctx, metaDataFilter, metaData, question, chatModel, baseDocIDs, kbIDs, nil, manualValueResolver...,
+		ctx, metaDataFilter, question, chatModel, baseDocIDs, kbIDs, nil, manualValueResolver...,
 	)
 }
 
@@ -854,14 +849,13 @@ func ApplyMetaDataFilter(
 func ApplyMetaDataFilterWithDiagnostics(
 	ctx context.Context,
 	metaDataFilter map[string]interface{},
-	metaData common.MetaData,
 	question string,
 	chatModel *modelModule.ChatModel,
 	baseDocIDs []string,
 	kbIDs []string,
 	diagnostics *common.MetadataFilterDiagnostic,
 	manualValueResolver ...ManualValueResolver,
-) []string {
+) ([]string, error) {
 	method, _ := metaDataFilter["method"].(string)
 	if method == "" {
 		method = "disabled"
@@ -870,24 +864,16 @@ func ApplyMetaDataFilterWithDiagnostics(
 
 	if metaDataFilter == nil {
 		record("disabled", nil, "", 0)
-		return baseDocIDs
+		return baseDocIDs, nil
 	}
 
-	// What the model is shown. Deliberately not metaData: that is built by
-	// GetFlattedMetaByKBs, which reads the doc-meta index with a fixed size cap
-	// and so stops at the doc store's result window -- past it the model is
-	// handed the metadata of an arbitrary prefix and asked to pick a value that
-	// may not be in it. It then either picks a wrong value (search scoped to the
-	// wrong documents) or picks nothing (filter dropped, whole-corpus search);
-	// neither failure surfaces. An aggregation sees every document regardless of
-	// the window, and the generator only ever needs the values -- the document
-	// IDs stay in metaData for the in-memory filter, the only caller that needs
-	// them.
+	// What the model is shown: an aggregation, which sees every document. The
+	// flattened scan (GetFlattedMetaByKBs) stops at the doc store's result
+	// window, so a model shown it picks values from an arbitrary prefix.
 	//
 	// ok=false means the value space could not be read in full, which is not the
 	// same as empty: any filter generated from what did arrive could exclude
-	// matching documents, so the caller skips filtering rather than substituting
-	// the result-window limited scan, which is incomplete in the same way.
+	// matching documents, so the caller skips filtering.
 	var (
 		valueSpace     common.MetaValueSpace
 		valueSpaceRead bool
@@ -896,44 +882,13 @@ func ApplyMetaDataFilterWithDiagnostics(
 	getValueSpace := func() (common.MetaValueSpace, bool) {
 		if !valueSpaceRead {
 			valueSpaceRead = true
-			valueSpace, valueSpaceOK = resolveMetaValueSpace(ctx, kbIDs, metaData)
+			valueSpace, valueSpaceOK = resolveMetaValueSpace(ctx, kbIDs)
 		}
 		return valueSpace, valueSpaceOK
 	}
 
-	// Helper to run metadata filter with push-down fallback
-	// runMetadataFilter executes filter conditions via push-down (ES/Infinity)
-	// when possible, falling back to in-memory filtering when push-down is not
-	// viable or fails.
-	//
-	// The nil-vs-empty-slice convention (matching Python):
-	//   nil        -> push-down was not viable / errored -> fall back to in-memory
-	//   []string{} -> push-down succeeded but found 0 matching docs -> definitive,
-	//                 do NOT fall back to in-memory (empty result is authoritative)
-	runMetadataFilter := func(conditions []MetaFilterCondition, logic string) []string {
-		// Try ES/Infinity push-down first
-		if len(conditions) > 0 && len(kbIDs) > 0 {
-			docEngine := engine.Get()
-			if docEngine != nil {
-				// Convert []MetaFilterCondition to []map[string]interface{}
-				condMaps := make([]map[string]interface{}, len(conditions))
-				for i, c := range conditions {
-					condMaps[i] = map[string]interface{}{
-						"key":   c.Key,
-						"op":    c.Op,
-						"value": c.Value,
-					}
-				}
-				pushdownIDs := docEngine.FilterDocIdsByMetaPushdown(ctx, dao.DB, kbIDs, condMaps, logic)
-				// nil  = push-down not viable / errored -> fall back to in-memory
-				// non-nil (including empty slice) = push-down definitive -> use as-is
-				if pushdownIDs != nil {
-					return pushdownIDs
-				}
-			}
-		}
-		// Fall back to in-memory filter
-		return ApplyMetaFilter(metaData, conditions, logic)
+	runMetadataFilter := func(conditions []MetaFilterCondition, logic string) ([]string, error) {
+		return resolveMetaConditions(ctx, kbIDs, conditions, logic)
 	}
 
 	switch method {
@@ -941,13 +896,13 @@ func ApplyMetaDataFilterWithDiagnostics(
 		space, ok := getValueSpace()
 		if !ok {
 			record("not_generated", nil, "", 0)
-			return nil
+			return nil, nil
 		}
 		filters, err := GenMetaFilter(ctx, chatModel, space, question, nil, loadMetaKeyDescriptions(ctx, kbIDs), MetaFilterPromptOptions{Instructions: MetaFilterInstructions(metaDataFilter)})
 		if err != nil {
 			common.Warn("Failed to generate meta filter", zap.Error(err))
 			record("not_generated", nil, "", 0)
-			return baseDocIDs
+			return baseDocIDs, nil
 		}
 		return generatedMetadataDocIDs(metaDataFilter, filters, baseDocIDs, runMetadataFilter, record, diagnostics)
 
@@ -975,7 +930,7 @@ func ApplyMetaDataFilterWithDiagnostics(
 			space, ok := getValueSpace()
 			if !ok {
 				record("not_generated", nil, "", 0)
-				return nil
+				return nil, nil
 			}
 			// Filter the value space to only selected keys
 			filteredSpace := make(common.MetaValueSpace)
@@ -990,7 +945,7 @@ func ApplyMetaDataFilterWithDiagnostics(
 				if err != nil {
 					common.Warn("Failed to generate meta filter", zap.Error(err))
 					record("not_generated", nil, "", 0)
-					return baseDocIDs
+					return baseDocIDs, nil
 				}
 				return generatedMetadataDocIDs(metaDataFilter, filters, baseDocIDs, runMetadataFilter, record, diagnostics)
 			}
@@ -998,7 +953,7 @@ func ApplyMetaDataFilterWithDiagnostics(
 		// None of the selected keys exist in the metadata, so there was
 		// nothing to ask the LLM about.
 		record("not_generated", nil, "", 0)
-		return baseDocIDs
+		return baseDocIDs, nil
 
 	case "manual":
 		manualFilters, _ := metaDataFilter["manual"].([]interface{})
@@ -1008,7 +963,7 @@ func ApplyMetaDataFilterWithDiagnostics(
 		}
 		if len(manualFilters) == 0 {
 			record("not_generated", nil, logic, 0)
-			return baseDocIDs
+			return baseDocIDs, nil
 		}
 
 		// Apply manual_value_resolver callback if provided
@@ -1040,48 +995,43 @@ func ApplyMetaDataFilterWithDiagnostics(
 			}
 		}
 
-		filteredIDs := runMetadataFilter(conditions, logic)
+		filteredIDs, err := runMetadataFilter(conditions, logic)
+		if err != nil {
+			record("unresolved", conditions, logic, 0)
+			return nil, err
+		}
 		docIDs := constrainDocIDs(baseDocIDs, filteredIDs)
 		if len(manualFilters) > 0 && len(docIDs) == 0 {
 			// The user named these conditions, so no match is the answer.
 			record("no_matches", conditions, logic, 0)
-			return []string{NoMatchDocIDSentinel}
+			return []string{NoMatchDocIDSentinel}, nil
 		}
 		record("applied", conditions, logic, len(docIDs))
-		return docIDs
+		return docIDs, nil
 
 	case "disabled":
 		record("disabled", nil, "", 0)
-		return baseDocIDs
+		return baseDocIDs, nil
 	}
 
 	record("unsupported", nil, "", 0)
-	return baseDocIDs
+	return baseDocIDs, nil
 }
 
 // resolveMetaValueSpace reads the value space the filter generator is shown:
-// the aggregation over kbIDs, or the values of metaData when there are no
-// kbIDs or the aggregation failed outright. ok=false means the aggregation
-// came back incomplete, and no filter may be generated from it.
-func resolveMetaValueSpace(ctx context.Context, kbIDs []string, metaData common.MetaData) (common.MetaValueSpace, bool) {
-	var valueSpace common.MetaValueSpace
-	if len(kbIDs) > 0 {
-		space, err := metaValueSpaceLoader(ctx, kbIDs)
-		switch {
-		case errors.Is(err, types.ErrMetaValueSpaceIncomplete):
-			common.Warn("Metadata value space came back incomplete; skipping metadata filtering",
-				zap.Strings("kb_ids", kbIDs), zap.Error(err))
-			return nil, false
-		case err != nil:
-			common.Warn("Metadata value-space lookup failed; falling back to the flattened scan", zap.Error(err))
-		default:
-			valueSpace = space
-		}
+// the aggregation over kbIDs. ok=false means it could not be read in full, and
+// no filter may be generated from it.
+func resolveMetaValueSpace(ctx context.Context, kbIDs []string) (common.MetaValueSpace, bool) {
+	if len(kbIDs) == 0 {
+		return nil, false
 	}
-	if len(valueSpace) == 0 {
-		valueSpace = metaData.ValueSpace()
+	space, err := metaValueSpaceLoader(ctx, kbIDs)
+	if err != nil {
+		common.Warn("Metadata value space could not be read in full; skipping metadata filtering",
+			zap.Strings("kb_ids", kbIDs), zap.Error(err))
+		return nil, false
 	}
-	return valueSpace, true
+	return space, true
 }
 
 // metaFilterRecorder returns the function that records a metadata filter
@@ -1125,15 +1075,24 @@ func generatedRelaxationKeys(config map[string]interface{}) map[string]bool {
 	return keys
 }
 
-func generatedMetadataDocIDs(config map[string]interface{}, filters *MetaFilterResult, baseDocIDs []string, run func([]MetaFilterCondition, string) []string, record func(string, []MetaFilterCondition, string, int), diagnostic *common.MetadataFilterDiagnostic) []string {
-	docIDs := constrainDocIDs(baseDocIDs, run(filters.Conditions, filters.Logic))
+func generatedMetadataDocIDs(config map[string]interface{}, filters *MetaFilterResult, baseDocIDs []string, run func([]MetaFilterCondition, string) ([]string, error), record func(string, []MetaFilterCondition, string, int), diagnostic *common.MetadataFilterDiagnostic) ([]string, error) {
+	if len(filters.Conditions) == 0 {
+		recordGenerated(record, filters, 0)
+		return nil, nil
+	}
+	matched, err := run(filters.Conditions, filters.Logic)
+	if err != nil {
+		record("unresolved", filters.Conditions, filters.Logic, 0)
+		return nil, err
+	}
+	docIDs := constrainDocIDs(baseDocIDs, matched)
 	recordGenerated(record, filters, len(docIDs))
 	if len(docIDs) > 0 {
-		return docIDs
+		return docIDs, nil
 	}
 	keys := generatedRelaxationKeys(config)
-	if len(keys) == 0 || len(filters.Conditions) == 0 {
-		return nil
+	if len(keys) == 0 {
+		return nil, nil
 	}
 	kept := make([]MetaFilterCondition, 0, len(filters.Conditions))
 	hasProject := false
@@ -1152,9 +1111,14 @@ func generatedMetadataDocIDs(config map[string]interface{}, filters *MetaFilterR
 		if diagnostic != nil {
 			diagnostic.RelaxationStatus = "skipped_unsafe_or_unchanged"
 		}
-		return []string{NoMatchDocIDSentinel}
+		return []string{NoMatchDocIDSentinel}, nil
 	}
-	docIDs = constrainDocIDs(baseDocIDs, run(kept, filters.Logic))
+	matched, err = run(kept, filters.Logic)
+	if err != nil {
+		record("unresolved", kept, filters.Logic, 0)
+		return nil, err
+	}
+	docIDs = constrainDocIDs(baseDocIDs, matched)
 	recordGenerated(record, &MetaFilterResult{Conditions: kept, Logic: filters.Logic}, len(docIDs))
 	if diagnostic != nil {
 		diagnostic.OriginalConditions = metaConditionMaps(filters.Conditions)
@@ -1165,9 +1129,9 @@ func generatedMetadataDocIDs(config map[string]interface{}, filters *MetaFilterR
 		}
 	}
 	if len(docIDs) == 0 {
-		return []string{NoMatchDocIDSentinel}
+		return []string{NoMatchDocIDSentinel}, nil
 	}
-	return docIDs
+	return docIDs, nil
 }
 
 // recordGenerated records the outcome of an LLM-generated (auto/semi_auto)
@@ -1188,26 +1152,20 @@ func recordGenerated(record func(string, []MetaFilterCondition, string, int), fi
 // the document scope (docIDs unchanged when the filter does not narrow it) and,
 // when chunkMeta is active on every dataset, the filter and boost to run on the
 // metadata stored on chunks.
-func (s *ChatPipelineService) chatMetadataScope(ctx context.Context, chat *entity.Chat, question string, model *modelModule.ChatModel, docIDs, kbIDs []string, chunkMeta *common.ChunkMetadataConfig) ([]string, *common.ChunkMetaScope) {
+func (s *ChatPipelineService) chatMetadataScope(ctx context.Context, chat *entity.Chat, question string, model *modelModule.ChatModel, docIDs, kbIDs []string, chunkMeta *common.ChunkMetadataConfig) ([]string, *common.ChunkMetaScope, error) {
 	if chat.MetaDataFilter == nil || len(*chat.MetaDataFilter) == 0 || len(kbIDs) == 0 || question == "" {
-		return docIDs, nil
+		return docIDs, nil, nil
 	}
-	var meta common.MetaData
-	var err error
-	if s.MetadataSvc != nil {
-		meta, err = s.MetadataSvc.GetFlattedMetaByKBs(ctx, kbIDs)
-	}
+	scope, err := ApplyMetaDataScope(ctx, *chat.MetaDataFilter, question, model, docIDs, kbIDs, chunkMeta)
 	if err != nil {
-		common.Warn("loadMetaData failed; skipping meta_data_filter", zap.Error(err))
-		return docIDs, nil
+		return nil, nil, err
 	}
-	scope := ApplyMetaDataScope(ctx, *chat.MetaDataFilter, meta, question, model, docIDs, kbIDs, chunkMeta)
 	// nil means no metadata narrowing: keep the caller's scope.
 	if scope.DocIDs != nil {
 		common.Debug("meta_data_filter applied", zap.Int("filtered_count", len(scope.DocIDs)), zap.Int("pre_filter_count", len(docIDs)))
-		return scope.DocIDs, scope.ChunkMeta
+		return scope.DocIDs, scope.ChunkMeta, nil
 	}
-	return docIDs, scope.ChunkMeta
+	return docIDs, scope.ChunkMeta, nil
 }
 
 // ConstrainDocIDs keeps the filtered documents that are also in baseDocIDs, in

@@ -489,23 +489,28 @@ func (s *MetadataService) GetMetaValueCountsByKBs(ctx context.Context, kbIDs, ke
 	return counts, nil
 }
 
-// FilterDocIDsByMetaPushdown runs ONLY the metadata-index push-down, which is the first
-// half of the agentic metadata_search pipeline (the caller falls back to
-// GetFlattedMetaByKBs + ApplyMetaFilter when the push-down is not viable).
-//
-// ok=false means the push-down is not viable or errored; ok=true with an empty slice is
-// the definitive "no document matches". That split is the engine's own contract
-// (engine.DocEngine.FilterDocIdsByMetaPushdown returns nil for "not viable"), surfaced
-// here so the caller does not have to reach into the engine itself.
-func (s *MetadataService) FilterDocIDsByMetaPushdown(ctx context.Context, kbIDs []string, filters []map[string]any, logic string) ([]string, bool) {
-	if s == nil || s.docEngine == nil || len(kbIDs) == 0 || len(filters) == 0 {
-		return nil, false
+// ResolveFilterDocIDs is ResolveMetaFilterDocIDs through this service's engine.
+func (s *MetadataService) ResolveFilterDocIDs(ctx context.Context, kbIDs []string, filters []map[string]any, logic string) ([]string, error) {
+	if s == nil || s.docEngine == nil {
+		return nil, fmt.Errorf("%w: no document engine", ErrMetaFilterUnresolved)
 	}
-	docIDs := s.docEngine.FilterDocIdsByMetaPushdown(ctx, dao.DB, kbIDs, filters, logic)
+	prepared, err := prepareMetaConditions(kbIDs, filters)
+	if err != nil {
+		return nil, err
+	}
+	docIDs := s.docEngine.FilterDocIdsByMetaPushdown(ctx, dao.DB, kbIDs, prepared, logic)
 	if docIDs == nil {
-		return nil, false
+		return nil, ErrMetaFilterUnresolved
 	}
-	return docIDs, true
+	return docIDs, nil
+}
+
+// FilterDocIDsByMetaPushdown is ResolveFilterDocIDs with ok=false for any
+// filter the index cannot answer; ok=true with an empty slice is the
+// definitive "no document matches".
+func (s *MetadataService) FilterDocIDsByMetaPushdown(ctx context.Context, kbIDs []string, filters []map[string]any, logic string) ([]string, bool) {
+	docIDs, err := s.ResolveFilterDocIDs(ctx, kbIDs, filters, logic)
+	return docIDs, err == nil
 }
 
 // CollectDocIDsByKB collects unique (kb_id, doc_id) pairs from chunks.

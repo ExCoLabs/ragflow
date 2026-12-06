@@ -27,7 +27,6 @@ import (
 
 	"gorm.io/gorm"
 
-	"ragflow/internal/common"
 	"ragflow/internal/engine"
 	"ragflow/internal/engine/types"
 	"ragflow/internal/entity"
@@ -77,16 +76,16 @@ func (mockModelFactory) NewDefaultChatModel(context.Context, service.ModelAccess
 
 type mockMetadataService struct {
 	MetadataServiceIface
-	getFlattedMetaFn    func(ctx context.Context, kbIDs []string) (common.MetaData, error)
+	resolveFilterFn     func(ctx context.Context, kbIDs []string, filters []map[string]any, logic string) ([]string, error)
 	searchMetadataByKBs func(ctx context.Context, kbIDs []string, size int) (*service.SearchMetadataResponse, error)
 	labelQuestionFn     func(ctx context.Context, question string, kbs []*entity.Knowledgebase) map[string]float64
 }
 
-func (m *mockMetadataService) GetFlattedMetaByKBs(ctx context.Context, kbIDs []string) (common.MetaData, error) {
-	if m.getFlattedMetaFn != nil {
-		return m.getFlattedMetaFn(ctx, kbIDs)
+func (m *mockMetadataService) ResolveFilterDocIDs(ctx context.Context, kbIDs []string, filters []map[string]any, logic string) ([]string, error) {
+	if m.resolveFilterFn != nil {
+		return m.resolveFilterFn(ctx, kbIDs, filters, logic)
 	}
-	return common.MetaData{}, nil
+	return []string{}, nil
 }
 
 func (m *mockMetadataService) SearchMetadataByKBs(ctx context.Context, kbIDs []string, size int) (*service.SearchMetadataResponse, error) {
@@ -401,8 +400,8 @@ func TestDifyRetrieval_Unauthorized(t *testing.T) {
 func TestDifyRetrieval_WithMetadataFilter(t *testing.T) {
 	h, r := setupDifyTest("user1")
 	h.metadataSvc = &mockMetadataService{
-		getFlattedMetaFn: func(ctx context.Context, kbIDs []string) (common.MetaData, error) {
-			return common.MetaData{}, nil
+		resolveFilterFn: func(ctx context.Context, kbIDs []string, filters []map[string]any, logic string) ([]string, error) {
+			return []string{}, nil
 		},
 	}
 	body := `{"knowledge_id":"kb1","query":"test","metadata_condition":{"conditions":[{"name":"author","comparison_operator":"eq","value":"Zhang San"}],"logic":"and"}}`
@@ -493,5 +492,24 @@ func TestDifyRetrieval_RetrievalNotFound(t *testing.T) {
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusNotFound {
 		t.Errorf("expected 404 for not_found, got %d", w.Code)
+	}
+}
+
+// A metadata_condition the metadata index cannot answer is refused, never
+// evaluated over the flattened scan.
+func TestDifyRetrieval_UnresolvedMetadataFilter(t *testing.T) {
+	h, r := setupDifyTest("user1")
+	h.metadataSvc = &mockMetadataService{
+		resolveFilterFn: func(ctx context.Context, kbIDs []string, filters []map[string]any, logic string) ([]string, error) {
+			return nil, service.ErrMetaFilterUnresolved
+		},
+	}
+	body := `{"knowledge_id":"kb1","query":"test","metadata_condition":{"conditions":[{"name":"author","comparison_operator":"eq","value":"Zhang San"}],"logic":"and"}}`
+	w := httptest.NewRecorder()
+	req, _ := http.NewRequest("POST", "/api/v1/dify/retrieval", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("expected 400, got %d: %s", w.Code, w.Body.String())
 	}
 }

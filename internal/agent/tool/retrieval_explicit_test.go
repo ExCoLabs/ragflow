@@ -659,9 +659,9 @@ func TestExplicitFiltersSurviveRequestScopeRelaxation(t *testing.T) {
 	}
 }
 
-// Without filter_args the request scope resolves exactly as before: the
-// push-down path is opt-in.
-func TestRequestScopeWithoutFilterArgsKeepsItsResolutionPath(t *testing.T) {
+// Without filter_args the request scope still resolves on the metadata index:
+// no scope is ever evaluated over the flattened scan.
+func TestRequestScopeWithoutFilterArgsResolvesOnTheIndex(t *testing.T) {
 	enhancer, _, ctx := newExplicitPipeline(t,
 		`{"method":"manual","dataset_ids":["kb-project"],"manual":[{"key":"project","op":"in","value":["Nivy Tower"]}]}`)
 	params := explicitToolParams()
@@ -673,7 +673,7 @@ func TestRequestScopeWithoutFilterArgsKeepsItsResolutionPath(t *testing.T) {
 	if got := chunkDocs(result); !reflect.DeepEqual(got, []string{"doc-a", "doc-b"}) {
 		t.Fatalf("chunks from %v, want the request scope's two documents", got)
 	}
-	if len(enhancer.fast) != 0 || len(enhancer.slow) != 1 || result.Diagnostics != nil {
+	if len(enhancer.fast) != 1 || len(enhancer.slow) != 0 || result.Diagnostics != nil {
 		t.Fatalf("push-down resolutions=%d, standard=%d, diagnostics=%v", len(enhancer.fast), len(enhancer.slow), result.Diagnostics)
 	}
 }

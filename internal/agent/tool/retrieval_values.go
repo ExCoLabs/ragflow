@@ -194,7 +194,7 @@ func (a *NLPRetrievalAdapter) listMetadataValues(ctx context.Context, db *gorm.D
 		entry := &metadataValuesEntry{scopeDocs: -1, requestScope: requested}
 		var docIDs []string
 		if filter != nil {
-			ids, err := a.resolveScope(ctx, filter, nil, datasets.kbIDs, "values", true)
+			ids, err := a.resolveHardScope(ctx, filter, nil, datasets.kbIDs, "values")
 			if err != nil {
 				return nil, err
 			}

@@ -185,15 +185,9 @@ func (m *MetadataSearchTool) invokableRun(ctx context.Context, argumentsInJSON s
 	}
 	docIDs, ok := svc.FilterDocIDsByMetaPushdown(ctx, kbIDs, filters, logic)
 	if !ok {
-		metas, ferr := svc.GetFlattedMetaByKBs(ctx, kbIDs)
-		if ferr != nil || metas == nil {
-			return metadataSearchResult([]string{}, nil,
-				"The document-metadata index could not be read (infrastructure failure — NOT a statement about the dataset). Fall back to search_chunks / grep_chunks / list_chunks.")
-		}
-		docIDs = common.MetaFilter(metas, &common.MetaFilterInput{
-			Conditions: metadataConditions(filters),
-			Logic:      logic,
-		})
+		return metadataSearchResult([]string{}, nil,
+			"These conditions could not be evaluated on the document-metadata index — NOT a statement about the dataset. "+
+				"The operators ≠ and not in are not supported: list the wanted values with in. Otherwise use search_chunks / grep_chunks / list_chunks.")
 	}
 	docIDs = intersectDocumentScope(ctx, docIDs)
 	if len(docIDs) == 0 {
