@@ -36,6 +36,7 @@ import (
 	"ragflow/internal/entity"
 	"ragflow/internal/ingestion/component"
 	"ragflow/internal/ingestion/component/chunker"
+	"ragflow/internal/ingestion/component/schema"
 )
 
 type imageOCREmbedder struct{ texts []string }
@@ -71,14 +72,13 @@ func TestImageOCRSavedConfigToSearchableChunk(t *testing.T) {
 			t.Errorf("wrong selected instance request: %s %s", r.URL.Path, r.Header.Get("Authorization"))
 		}
 		var request struct {
-			File      string `json:"file"`
-			FileType  int    `json:"fileType"`
-			Algorithm string `json:"algorithm"`
+			File     string `json:"file"`
+			FileType int    `json:"fileType"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 			t.Error(err)
 		}
-		if request.FileType != 1 || request.Algorithm != "PP-OCRv6" {
+		if request.FileType != 1 {
 			t.Errorf("not the selected image model: %+v", request)
 		}
 		data, _ := base64.StdEncoding.DecodeString(request.File)
@@ -97,7 +97,7 @@ func TestImageOCRSavedConfigToSearchableChunk(t *testing.T) {
 	}
 	sqlDB.SetMaxOpenConns(1)
 	defer sqlDB.Close()
-	if err := db.AutoMigrate(&entity.Knowledgebase{}, &entity.TenantModelProvider{}, &entity.TenantModelInstance{}, &entity.TenantModel{}); err != nil {
+	if err := db.AutoMigrate(&entity.Knowledgebase{}, &entity.UserTenant{}, &entity.TenantModelProvider{}, &entity.TenantModelInstance{}, &entity.TenantModel{}); err != nil {
 		t.Fatal(err)
 	}
 	registry, err := DefaultRegistry()
@@ -113,13 +113,13 @@ func TestImageOCRSavedConfigToSearchableChunk(t *testing.T) {
 		t.Fatal(err)
 	}
 	const parserID = "Parser:ViewsCaptureLight"
-	config := BuildParserConfig(dsl, map[string]any{parserID: map[string]any{
-		"image":                     map[string]any{"ocr_enabled": true, "ocr_model_id": "ocr-model", "output_format": "json"},
+	config := buildTestParserConfig(t, dsl, map[string]any{parserID: map[string]any{
+		"image":                     map[string]any{"ocr_enabled": true, "ocr_model_id": "ocr-model"},
 		"enable_vision_enhancement": false,
 	}})
 	for _, row := range []any{
 		&entity.Knowledgebase{ID: "kb-1", TenantID: "tenant-1", Name: "Image OCR fixture", ParserConfig: config},
-		&entity.TenantModelProvider{ID: "ocr-provider", TenantID: "tenant-1", ProviderName: "PaddleOCR.local"},
+		&entity.TenantModelProvider{ID: "ocr-provider", UserID: "tenant-1", TenantID: "tenant-1", ProviderName: "PaddleOCR.local"},
 		&entity.TenantModelInstance{ID: "ocr-instance", ProviderID: "ocr-provider", InstanceName: "selected",
 			Status: "active", APIKey: "fixture-key", Extra: fmt.Sprintf(`{"base_url":%q}`, server.URL)},
 		&entity.TenantModel{ID: "ocr-model", ProviderID: "ocr-provider", InstanceID: "ocr-instance",
@@ -193,7 +193,7 @@ func TestImageOCRSavedConfigToSearchableChunk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	chunks := indexable["chunks"].([]map[string]any)
+	chunks, _ := schema.ChunkCarrierToMaps(indexable["chunks"])
 	if len(chunks) != 1 || chunks[0]["text"] != text {
 		t.Fatalf("searchable OCR text was lost: %+v", chunks)
 	}

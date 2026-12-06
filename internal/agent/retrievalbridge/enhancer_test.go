@@ -54,7 +54,7 @@ func TestFilterDocumentsKeepsBaseScopeWhenTheFilterCannotNarrow(t *testing.T) {
 
 	var diagnostic common.MetadataFilterDiagnostic
 	got, err := NewEnhancer(nil, nil).FilterDocuments(
-		t.Context(), map[string]any{"method": "auto"}, "who wrote it?", newFilterChatModel(), base, nil, &diagnostic,
+		t.Context(), map[string]any{"method": "auto"}, "who wrote it?", "", newFilterChatModel(), base, nil, &diagnostic,
 	)
 	if err != nil {
 		t.Fatalf("FilterDocuments: %v", err)
@@ -89,7 +89,7 @@ func TestFilterDocumentsReturnsTheSentinelForManualNoMatch(t *testing.T) {
 	}
 
 	got, err := NewEnhancer(nil, nil).FilterDocuments(
-		t.Context(), filter, "", nil, []string{"doc-1"}, nil, nil,
+		t.Context(), filter, "", "", nil, []string{"doc-1"}, nil, nil,
 	)
 	if err != nil {
 		t.Fatalf("FilterDocuments: %v", err)

@@ -33,10 +33,10 @@ import (
 // SyncTeamMemberships applies a group-sync plan to the user's team
 // memberships, in one transaction:
 //   - every desired team is joined as a normal member (an existing invite or
-//     inactive row is upgraded; normal and owner rows are kept as they are);
+//     inactive row is upgraded; normal, admin and owner rows are kept);
 //   - normal memberships of managed teams that are no longer desired are
 //     removed, except for default teams;
-//   - owner rows are never changed.
+//   - owner and admin rows are never changed.
 //
 // Teams are named by their owner's email; unknown teams are logged and skipped.
 func (s *UserService) SyncTeamMemberships(ctx context.Context, user *entity.User, plan *oauth.TeamPlan) error {
@@ -82,7 +82,7 @@ func (s *UserService) SyncTeamMemberships(ctx context.Context, user *entity.User
 				continue
 			}
 			for _, r := range existing {
-				if r.Role == TenantRoleOwner || (r.Role == TenantRoleNormal && r.Status != nil && *r.Status == "1") {
+				if r.Role == TenantRoleOwner || r.Role == TenantRoleAdmin || (r.Role == TenantRoleNormal && r.Status != nil && *r.Status == "1") {
 					continue
 				}
 				status := "1"

@@ -26,8 +26,6 @@ import (
 	"ragflow/internal/entity"
 
 	"go.uber.org/zap"
-
-	modelModule "ragflow/internal/entity/models"
 )
 
 // MetaScope is what a metadata configuration resolved to for one query.
@@ -113,13 +111,13 @@ func ApplyMetaDataScope(
 	metaDataFilter map[string]interface{},
 	metaData common.MetaData,
 	question string,
-	chatModel *modelModule.ChatModel,
+	chatRef *ChatModelRef,
 	baseDocIDs []string,
 	kbIDs []string,
 	chunkMeta *common.ChunkMetadataConfig,
 	manualValueResolver ...ManualValueResolver,
 ) *MetaScope {
-	return ApplyMetaDataScopeWithDiagnostics(ctx, metaDataFilter, metaData, question, chatModel, baseDocIDs, kbIDs, chunkMeta, nil, manualValueResolver...)
+	return ApplyMetaDataScopeWithDiagnostics(ctx, metaDataFilter, metaData, question, chatRef, baseDocIDs, kbIDs, chunkMeta, nil, manualValueResolver...)
 }
 
 // ApplyMetaDataScopeWithDiagnostics is ApplyMetaDataScope that also records
@@ -132,7 +130,7 @@ func ApplyMetaDataScopeWithDiagnostics(
 	metaDataFilter map[string]interface{},
 	metaData common.MetaData,
 	question string,
-	chatModel *modelModule.ChatModel,
+	chatRef *ChatModelRef,
 	baseDocIDs []string,
 	kbIDs []string,
 	chunkMeta *common.ChunkMetadataConfig,
@@ -143,7 +141,7 @@ func ApplyMetaDataScopeWithDiagnostics(
 		if _, hasBoost := metaDataFilter["boost"].(map[string]interface{}); hasBoost {
 			common.Debug("Metadata boost ignored: chunk metadata is not active on every queried dataset")
 		}
-		docIDs := ApplyMetaDataFilterWithDiagnostics(ctx, metaDataFilter, metaData, question, chatModel, baseDocIDs, kbIDs, diagnostics, manualValueResolver...)
+		docIDs := ApplyMetaDataFilterWithDiagnostics(ctx, metaDataFilter, metaData, question, chatRef, baseDocIDs, kbIDs, diagnostics, manualValueResolver...)
 		return &MetaScope{DocIDs: docIDs}
 	}
 
@@ -306,7 +304,7 @@ func ApplyMetaDataScopeWithDiagnostics(
 	if (filterMethod == "semi_auto" || boostCfg.Method == "semi_auto") && len(constraints) > 0 {
 		promptConstraints = constraints
 	}
-	generated, err := GenMetaFilter(ctx, chatModel, offered, question, promptConstraints, loadMetaKeyDescriptions(ctx, kbIDs), MetaFilterPromptOptions{
+	generated, err := genMetaFilterWithFailover(ctx, chatRef, offered, question, promptConstraints, loadMetaKeyDescriptions(ctx, kbIDs), MetaFilterPromptOptions{
 		AllowSoft:    boostCfg.Method == "auto",
 		Instructions: MetaFilterInstructions(metaDataFilter),
 	})

@@ -19,22 +19,19 @@ import {
   ExceptiveType,
   VideoExtensions,
 } from '@/constants/common';
+import { supportsAdditionalSourceLocate } from '@/ee/utils/source-locate-private';
+
+const SourceLocateExtensions = new Set([
+  ...ExceptiveType.filter((ext) => ext !== 'html' && ext !== 'htm'),
+  'json',
+  ...AudioExtensions,
+  ...VideoExtensions,
+]);
 
 /** True when the citation should open the in-app preview locate drawer. */
-export const supportsSourceLocate = (ext?: string) => {
-  const filteredExceptiveType = ExceptiveType.filter((item) => item !== 'html');
-
-  return (
-    !!ext &&
-    (
-      [
-        ...filteredExceptiveType,
-        ...AudioExtensions,
-        ...VideoExtensions,
-      ] as readonly string[]
-    ).includes(ext.toLowerCase())
-  );
-};
+export const supportsSourceLocate = (ext?: string) =>
+  supportsAdditionalSourceLocate(ext) ||
+  SourceLocateExtensions.has(ext?.toLowerCase() ?? '');
 
 /**
  * Maps a stored document name (relative path, '/'-separated) to a UNC path
@@ -51,8 +48,8 @@ interface FileLinkConfig {
 /** Per-dataset network-drive root, falling back to the deployment-wide one. */
 export const resolveFileLinkRoot = (
   config: FileLinkConfig | undefined,
-  datasetId?: string,
-) =>
-  (datasetId && config?.fileLinkRoots?.[datasetId]) ||
-  config?.fileLinkRoot ||
-  undefined;
+  datasetId?: string | string[],
+) => {
+  const id = Array.isArray(datasetId) ? datasetId[0] : datasetId;
+  return (id && config?.fileLinkRoots?.[id]) || config?.fileLinkRoot || undefined;
+};

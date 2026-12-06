@@ -111,6 +111,8 @@ const MarkdownContent = ({
         replaceThinkToSection,
         replaceRetrievingToSection,
         preprocessLaTeX,
+        // Entity decoding can expose a line-leading > after the first escape.
+        escapeUnmatchedAngleBrackets,
       )(nextText),
     );
   }, [content, t]);

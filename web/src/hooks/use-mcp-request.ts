@@ -53,39 +53,29 @@ export const enum McpApiAction {
   TestMcpServer = 'testMcpServer',
 }
 
-const McpKeys = {
-  list: (
-    keywords: string,
-    page: number,
-    pageSize: number,
-    tenantId?: string,
+export const McpKeys = {
+  all: () => [McpApiAction.ListMcpServer] as const,
+  scoped: (
+    debouncedSearchString: string,
+    tenantId: string | undefined,
+    accessUserId: string | undefined,
+    pagination: { current: number; pageSize: number },
     mcpIds?: string[],
   ) =>
     [
-      McpApiAction.ListMcpServer,
-      keywords,
-      page,
-      pageSize,
-      tenantId,
-      mcpIds,
+      ...McpKeys.all(),
+      { debouncedSearchString, tenantId, accessUserId, ...pagination, mcpIds },
     ] as const,
 };
 
 export const useListMcpServer = (
-  tenantIdOrMcpIds?: string | string[],
-  enabledOrMcpIds?: boolean | string[],
+  tenantId?: string,
   enabled = true,
+  accessUserId?: string,
+  // A shared agent references MCP servers its viewer may not own; asking for
+  // them by id returns their sanitized metadata on one page.
+  mcpIds: string[] = [],
 ) => {
-  const tenantId =
-    typeof tenantIdOrMcpIds === 'string' ? tenantIdOrMcpIds : undefined;
-  const mcpIds = Array.isArray(tenantIdOrMcpIds)
-    ? tenantIdOrMcpIds
-    : Array.isArray(enabledOrMcpIds)
-      ? enabledOrMcpIds
-      : [];
-  const queryEnabled =
-    typeof enabledOrMcpIds === 'boolean' ? enabledOrMcpIds : enabled;
-
   const { searchString, setSearchString, handleInputChange } =
     useHandleSearchChange();
   const { pagination, setPagination } = useGetPaginationWithRouter();
@@ -98,28 +88,25 @@ export const useListMcpServer = (
     : pagination.pageSize;
 
   const { data, isFetching: loading } = useQuery<IMcpServerListResponse>({
-    queryKey: McpKeys.list(
+    queryKey: McpKeys.scoped(
       requestKeywords,
-      requestPage,
-      requestPageSize,
       tenantId,
+      accessUserId,
+      { current: requestPage, pageSize: requestPageSize },
       mcpIds,
     ),
     initialData: { total: 0, mcp_servers: [] },
     gcTime: 0,
-    enabled: queryEnabled,
+    enabled,
     queryFn: async () => {
       const params: IMcpServerListRequestBody = {
         keywords: requestKeywords,
         page_size: requestPageSize,
         page: requestPage,
+        ...(tenantId ? { tenant_id: tenantId } : {}),
+        ...(accessUserId ? { access_user_id: accessUserId } : {}),
+        ...(mcpIds.length > 0 ? { mcp_ids: mcpIds.join(',') } : {}),
       };
-      if (tenantId) {
-        params.tenant_id = tenantId;
-      }
-      if (mcpIds.length > 0) {
-        params.mcp_ids = mcpIds.join(',');
-      }
       const { data } = await listMcpServers(params);
       return data?.data;
     },
@@ -165,7 +152,7 @@ export const useCreateMcpServer = () => {
         message.success(i18n.t(`message.created`));
 
         queryClient.invalidateQueries({
-          queryKey: [McpApiAction.ListMcpServer],
+          queryKey: McpKeys.all(),
         });
       }
       return data.code;
@@ -189,7 +176,7 @@ export const useUpdateMcpServer = () => {
         message.success(i18n.t(`message.updated`));
 
         queryClient.invalidateQueries({
-          queryKey: [McpApiAction.ListMcpServer],
+          queryKey: McpKeys.all(),
         });
       }
       return data.code;
@@ -212,12 +199,12 @@ export const useDeleteMcpServer = () => {
         ids.map((id) => mcpServerService.delete({ mcp_id: id })),
       );
       const failed = results.find(({ data = {} }) => data.code !== 0);
-      const data = failed?.data ?? { code: 0, data: true };
+      const data = failed?.data ?? { code: 0 };
       if (!failed) {
         message.success(i18n.t(`message.deleted`));
 
         queryClient.invalidateQueries({
-          queryKey: [McpApiAction.ListMcpServer],
+          queryKey: McpKeys.all(),
         });
         markListItemsDeleted(ListDeletionKey.McpServerList);
       }
@@ -242,7 +229,7 @@ export const useImportMcpServer = () => {
         message.success(i18n.t(`message.operated`));
 
         queryClient.invalidateQueries({
-          queryKey: [McpApiAction.ListMcpServer],
+          queryKey: McpKeys.all(),
         });
       }
       return data;

@@ -74,7 +74,7 @@ func (a *NLPRetrievalAdapter) resolveScope(ctx context.Context, filter map[strin
 	if fast, ok := a.enhancer.(pushdownScopeResolver); pushdownFirst && ok {
 		ids, err = fast.PushdownDocuments(ctx, filter, append([]string(nil), base...), datasetIDs)
 	} else {
-		ids, err = a.enhancer.FilterDocuments(ctx, filter, "", nil, append([]string(nil), base...), datasetIDs, nil)
+		ids, err = a.enhancer.FilterDocuments(ctx, filter, "", "", nil, append([]string(nil), base...), datasetIDs, nil)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("retrieval: resolve %s scope: %w", name, err)

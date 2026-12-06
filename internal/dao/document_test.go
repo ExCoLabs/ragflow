@@ -17,12 +17,17 @@
 package dao
 
 import (
+	"bytes"
 	"encoding/json"
+	"log"
 	"reflect"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 
 	"ragflow/internal/common"
 	"ragflow/internal/entity"
@@ -40,6 +45,7 @@ func setupDocumentTestDB(t *testing.T) *gorm.DB {
 		&entity.Document{},
 		&entity.Knowledgebase{},
 		&entity.Tenant{},
+		&entity.UserTenant{},
 	); err != nil {
 		t.Fatalf("failed to migrate: %v", err)
 	}
@@ -507,16 +513,15 @@ func TestDocumentGetByDocumentIDAndDatasetIDUsesKBID(t *testing.T) {
 func TestDocumentGetChunkingConfigScansParserConfig(t *testing.T) {
 	db := setupDocumentTestDB(t)
 
-	if err := db.Create(&entity.Tenant{
-		ID:        "tenant1",
-		LLMID:     "llm1",
-		EmbdID:    "embd1",
-		ASRID:     "asr1",
-		Img2TxtID: "img2txt1",
-		RerankID:  "rerank1",
-		ParserIDs: "naive",
-	}).Error; err != nil {
+	if err := db.Create(&entity.Tenant{ID: "tenant1", ParserIDs: "naive"}).Error; err != nil {
 		t.Fatalf("create tenant: %v", err)
+	}
+	joined := entity.TenantMembershipStatusJoined
+	if err := db.Create(&entity.UserTenant{
+		ID: "ut-tenant1", UserID: "tenant1", TenantID: "tenant1", Role: "owner", Status: &joined,
+		LLMID: "llm1", EmbdID: "embd1", ASRID: "asr1", Img2TxtID: "img2txt1", RerankID: "rerank1",
+	}).Error; err != nil {
+		t.Fatalf("create owner membership: %v", err)
 	}
 	if err := db.Create(&entity.Knowledgebase{
 		ID:           "kb1",
@@ -755,5 +760,160 @@ func TestGetFilterByKBIDGroupsSuffixAndStatus(t *testing.T) {
 	}
 	if got, want := filters["ingestion_status"].(map[string]int64), map[string]int64{common.COMPLETED: 2, common.FAILED: 1}; !reflect.DeepEqual(got, want) {
 		t.Errorf("ingestion_status(pdf) = %v, want %v", got, want)
+	}
+}
+
+// TestGetFilterByKBIDGroupsOnDerivedColumns pins the SQL shape the counter
+// aggregation depends on under MySQL's ONLY_FULL_GROUP_BY mode: the status
+// CASE reads ingestion_task.status, so it is computed per row inside a derived
+// table and the outer query aggregates over the derived columns only. Grouping
+// the expression itself - or its SELECT alias - makes MySQL reject the query
+// with error 1055.
+func TestGetFilterByKBIDGroupsOnDerivedColumns(t *testing.T) {
+	db := setupDocumentTestDB(t)
+	if err := db.AutoMigrate(
+		&entity.File{},
+		&entity.File2Document{},
+		&entity.IngestionTask{},
+	); err != nil {
+		t.Fatalf("migrate document-list dependencies: %v", err)
+	}
+
+	var logged bytes.Buffer
+	loggingDB := db.Session(&gorm.Session{
+		Logger: logger.New(log.New(&logged, "", 0), logger.Config{LogLevel: logger.Info, SlowThreshold: time.Minute}),
+	})
+
+	dao := NewDocumentDAO()
+	if _, _, err := dao.GetFilterByKBID(t.Context(), loggingDB, DocumentListOptions{KbID: "kb-1"}); err != nil {
+		t.Fatalf("GetFilterByKBID: %v", err)
+	}
+
+	sql := strings.ToLower(logged.String())
+	groupStart := strings.Index(sql, "group by")
+	if groupStart < 0 {
+		t.Fatalf("no GROUP BY in logged SQL: %s", logged.String())
+	}
+	groupBy := sql[groupStart:]
+	if !strings.HasPrefix(groupBy, "group by doc_rows.suffix") || !strings.Contains(groupBy, "doc_rows.ingestion_status") {
+		t.Fatalf("GROUP BY must aggregate the derived columns, got: %s", logged.String())
+	}
+	// The status expression references ingestion_task.status; grouping on it
+	// is exactly what ONLY_FULL_GROUP_BY rejects.
+	if strings.Contains(groupBy, "ingestion_task") || strings.Contains(groupBy, "case") {
+		t.Fatalf("GROUP BY references the status expression instead of the derived columns: %s", logged.String())
+	}
+	if !strings.Contains(sql, "from (select") {
+		t.Fatalf("status must be computed in a derived table, got: %s", logged.String())
+	}
+}
+
+// TestDocumentListStatusLetsARestoreDecideOnlyForRestoredContent pins where a
+// restore is allowed to change what a document row shows. A document no restore
+// touched keeps the status of its latest run - including a failure - so an
+// ingestion outcome is never re-read from the content counters. A restored
+// document is the one case the run cannot answer for, because a restore is not a
+// run: the marker says the content came from a version, and the chunk count says
+// whether any chunk came back with it.
+func TestDocumentListStatusLetsARestoreDecideOnlyForRestoredContent(t *testing.T) {
+	db := setupDocumentTestDB(t)
+	if err := db.AutoMigrate(
+		&entity.User{},
+		&entity.UserCanvas{},
+		&entity.File{},
+		&entity.File2Document{},
+		&entity.IngestionTask{},
+	); err != nil {
+		t.Fatalf("migrate document-list dependencies: %v", err)
+	}
+
+	restored := int64(1)
+	tests := []struct {
+		id              string
+		task            string
+		chunkNum        int64
+		restoredVersion *int64
+		want            string
+	}{
+		{id: "parsed", task: common.COMPLETED, chunkNum: 3, want: common.COMPLETED},
+		{id: "failed", task: common.FAILED, want: common.FAILED},
+		// The run after the restored version failed, but the content is the
+		// version's: the file reads as parsed.
+		{id: "restored-chunks", task: common.FAILED, chunkNum: 2, restoredVersion: &restored, want: common.COMPLETED},
+		// The version held no chunk for the document, so it reads as never parsed
+		// even though the last run completed.
+		{id: "restored-empty", task: common.COMPLETED, restoredVersion: &restored, want: common.UNSTART},
+		// A run in flight still wins: the restore only decides the terminal state.
+		{id: "restored-running", task: common.RUNNING, restoredVersion: &restored, want: common.RUNNING},
+	}
+	for _, test := range tests {
+		documentID := "doc-" + test.id
+		if err := db.Create(&entity.Document{
+			ID: documentID, KbID: "kb-1", ParserID: "naive", ParserConfig: entity.JSONMap{},
+			SourceType: "local", Type: "document", CreatedBy: "user-1",
+			Name: sp(test.id), Suffix: "pdf",
+			ChunkNum: test.chunkNum, RestoredVersion: test.restoredVersion,
+		}).Error; err != nil {
+			t.Fatalf("create document %s: %v", documentID, err)
+		}
+		if err := db.Create(&entity.File{
+			ID: "file-" + test.id, ParentID: "parent-1", TenantID: "tenant-1",
+			CreatedBy: "user-1", Name: test.id, Type: "document",
+		}).Error; err != nil {
+			t.Fatalf("create file for %s: %v", documentID, err)
+		}
+		if err := db.Create(&entity.File2Document{
+			ID: "link-" + test.id, FileID: sp("file-" + test.id), DocumentID: sp(documentID),
+		}).Error; err != nil {
+			t.Fatalf("link file to %s: %v", documentID, err)
+		}
+		if err := db.Create(&entity.IngestionTask{
+			ID: "task-" + test.id, UserID: "user-1", DocumentID: documentID,
+			DatasetID: "kb-1", Status: test.task,
+		}).Error; err != nil {
+			t.Fatalf("create ingestion task for %s: %v", documentID, err)
+		}
+	}
+
+	dao := NewDocumentDAO()
+	documents, total, err := dao.ListByKBIDWithOptions(t.Context(), db, DocumentListOptions{
+		KbID: "kb-1", OrderBy: "create_time", Desc: true, Limit: len(tests),
+	})
+	if err != nil {
+		t.Fatalf("list documents: %v", err)
+	}
+	if total != int64(len(tests)) || len(documents) != len(tests) {
+		t.Fatalf("listed %d documents (total %d), want %d", len(documents), total, len(tests))
+	}
+	statusByID := make(map[string]string, len(documents))
+	for _, document := range documents {
+		if document.IngestionStatus != nil {
+			statusByID[document.ID] = *document.IngestionStatus
+		}
+	}
+	for _, test := range tests {
+		if got := statusByID["doc-"+test.id]; got != test.want {
+			t.Errorf("status for doc-%s = %q, want %q", test.id, got, test.want)
+		}
+	}
+
+	// The filters and the facet counts read the same expression, so a restored
+	// document is filterable by the status the list shows it as.
+	completedOpts := DocumentListOptions{KbID: "kb-1", RunStatuses: []string{common.COMPLETED}, Limit: len(tests)}
+	ids, err := dao.ListIDsByKBIDWithOptions(t.Context(), db, completedOpts)
+	if err != nil {
+		t.Fatalf("filter completed documents: %v", err)
+	}
+	if len(ids) != 2 {
+		t.Fatalf("completed documents = %v, want the parsed one and the restored one", ids)
+	}
+	completed := map[string]struct{}{}
+	for _, id := range ids {
+		completed[id] = struct{}{}
+	}
+	for _, want := range []string{"doc-parsed", "doc-restored-chunks"} {
+		if _, ok := completed[want]; !ok {
+			t.Fatalf("completed documents = %v, want %s among them", ids, want)
+		}
 	}
 }

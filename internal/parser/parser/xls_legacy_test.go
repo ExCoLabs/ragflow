@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
@@ -14,7 +15,7 @@ func loadLegacyXLSFixture(t *testing.T) []byte {
 	if err != nil {
 		t.Fatalf("read fixture: %v", err)
 	}
-	if officeContainer(data) != "ole" {
+	if !bytes.HasPrefix(data, CompoundDocumentSignature) {
 		t.Fatal("fixture is not an OLE2 container")
 	}
 	return data

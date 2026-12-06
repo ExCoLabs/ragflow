@@ -218,9 +218,9 @@ func TestCheckDocumentScopeEnforcesActorAndMetadata(t *testing.T) {
 			}
 			valid := string(entity.StatusValid)
 			for _, row := range []any{
-				&entity.Knowledgebase{ID: "kb", TenantID: "tenant", CreatedBy: "owner", Permission: string(entity.TenantPermissionMe), Status: &valid},
+				&entity.Knowledgebase{ID: "kb", TenantID: "tenant", UserID: "owner", CreatedBy: "owner", Permission: string(entity.TenantPermissionMe), Status: &valid},
 				&entity.UserTenant{ID: "membership", UserID: "owner", TenantID: "tenant", Role: string(permission.RoleOwner), InvitedBy: "owner", Status: &valid},
-				&entity.Document{ID: "doc", KbID: "kb", ParserConfig: entity.JSONMap{}, Status: &valid},
+				&entity.Document{ID: "doc", KbID: "kb", UserID: "owner", ParserConfig: entity.JSONMap{}, Status: &valid},
 			} {
 				if err := db.Create(row).Error; err != nil {
 					t.Fatal(err)
@@ -253,7 +253,7 @@ func relaxFilterHasKey(filter map[string]any, key string) bool {
 	return false
 }
 
-func (e *relaxScopeEnhancer) FilterDocuments(_ context.Context, filter map[string]any, _ string, _ *modelModule.ChatModel, base, kbs []string, _ *common.MetadataFilterDiagnostic) ([]string, error) {
+func (e *relaxScopeEnhancer) FilterDocuments(_ context.Context, filter map[string]any, _ string, _ string, _ *modelModule.ChatModel, base, kbs []string, _ *common.MetadataFilterDiagnostic) ([]string, error) {
 	e.calls = append(e.calls, filter)
 	if relaxFilterHasKey(filter, "flow") {
 		return []string{"doc-strict"}, nil
@@ -312,7 +312,7 @@ func newRelaxPipelineRows(t *testing.T, scopeJSON string, rows []map[string]any,
 	dao.DB = db
 	t.Cleanup(func() { dao.DB = previousDB })
 	valid := string(entity.StatusValid)
-	kb := &entity.Knowledgebase{ID: "kb-project", TenantID: "tenant", CreatedBy: "owner", Permission: string(entity.TenantPermissionMe), Status: &valid}
+	kb := &entity.Knowledgebase{ID: "kb-project", TenantID: "tenant", UserID: "owner", CreatedBy: "owner", Permission: string(entity.TenantPermissionMe), Status: &valid}
 	if err = db.Create(kb).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -320,7 +320,7 @@ func newRelaxPipelineRows(t *testing.T, scopeJSON string, rows []map[string]any,
 		t.Fatal(err)
 	}
 	for _, docID := range []string{"doc-strict", "doc-relaxed"} {
-		if err = db.Create(&entity.Document{ID: docID, KbID: kb.ID, ParserConfig: entity.JSONMap{}}).Error; err != nil {
+		if err = db.Create(&entity.Document{ID: docID, KbID: kb.ID, UserID: "owner", ParserConfig: entity.JSONMap{}}).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -334,7 +334,7 @@ func newRelaxPipelineRows(t *testing.T, scopeJSON string, rows []map[string]any,
 	}
 	enhancer := &relaxScopeEnhancer{}
 	adapter := &NLPRetrievalAdapter{svc: nlp.NewRetrievalService(searchEngine, &dao.DocumentDAO{}), kbDAO: fakeKnowledgebaseLookup{kbs: []*entity.Knowledgebase{kb}}, enhancer: enhancer, modelConstructors: RetrievalModelConstructors{
-		Embedding: func(context.Context, string, string) (*modelModule.EmbeddingModel, error) { return nil, nil },
+		Embedding: func(context.Context, *entity.Knowledgebase) (*modelModule.EmbeddingModel, error) { return nil, nil },
 		Chat:      func(context.Context, string, string) (*modelModule.ChatModel, error) { return nil, nil },
 	}}
 	scope, err := runtime.ParseRequestScope(json.RawMessage(scopeJSON))

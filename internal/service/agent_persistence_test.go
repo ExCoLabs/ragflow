@@ -27,6 +27,7 @@ import (
 	"ragflow/internal/agent/canvas"
 	"ragflow/internal/dao"
 	"ragflow/internal/entity"
+	"ragflow/internal/permission"
 )
 
 func TestAgentRunSessionUpdateFailurePreventsSuccessEvents(t *testing.T) {
@@ -39,11 +40,10 @@ func TestAgentRunSessionUpdateFailurePreventsSuccessEvents(t *testing.T) {
 	t.Cleanup(func() { dao.DB = originalDB })
 
 	if err := dao.NewAPI4ConversationDAO().Create(t.Context(), testDB, &entity.API4Conversation{
-		ID:        "session-update-failure",
-		DialogID:  "canvas-update-failure",
-		UserID:    "user-1",
-		Message:   json.RawMessage(`[]`),
-		Reference: json.RawMessage(`[]`),
+		ID:       "session-update-failure",
+		DialogID: "canvas-update-failure",
+		UserID:   "user-1",
+		Message:  json.RawMessage(`[]`),
 	}); err != nil {
 		t.Fatalf("create session: %v", err)
 	}
@@ -71,7 +71,8 @@ func TestAgentRunSessionUpdateFailurePreventsSuccessEvents(t *testing.T) {
 		"path": []any{"begin_0", "message_0"},
 	}
 	events := make(chan canvas.RunEvent, 32)
-	_, err := NewAgentService().buildRunFunc("canvas-update-failure", nil, dsl)(context.Background(), map[string]any{
+	ctx := permission.WithIdentity(context.Background(), "user-1", "")
+	_, err := NewAgentService().buildRunFunc("canvas-update-failure", nil, dsl)(ctx, map[string]any{
 		"__events__":     events,
 		"__message_id__": "message-1",
 		"__session_id__": "session-update-failure",
@@ -98,16 +99,16 @@ func TestPersistAgentRunSessionStatusIsTurnScoped(t *testing.T) {
 	svc := NewAgentService()
 	if err := svc.api4ConversationDAO.Create(t.Context(), testDB, &entity.API4Conversation{
 		ID: "status-session", DialogID: "status-canvas", UserID: "user-1",
-		Message:   json.RawMessage(`[{"role":"user","content":"old question","id":"old"},{"role":"assistant","content":"old answer","id":"old"}]`),
-		Reference: json.RawMessage(`[]`),
+		Message: json.RawMessage(`[{"role":"user","content":"old question","id":"old"},{"role":"assistant","content":"old answer","id":"old"}]`),
 	}); err != nil {
 		t.Fatal(err)
 	}
+	ctx := permission.WithIdentity(t.Context(), "user-1", "")
 	for _, status := range []string{"completed", "failed", "running", "unknown"} {
-		if err := svc.persistAgentRunQuestion(t.Context(), "status-canvas", "user-1", "status-session", status, "question", 1); err != nil {
+		if err := svc.persistAgentRunQuestion(ctx, "status-canvas", "status-session", status, "question", 1); err != nil {
 			t.Fatal(err)
 		}
-		if err := svc.persistAgentRunSession(t.Context(), "status-canvas", "user-1", "status-session", status, "question", "answer", "", nil, nil, nil, true, status); err != nil {
+		if err := svc.persistAgentRunSession(ctx, "status-canvas", "status-session", status, "question", "answer", "", nil, nil, nil, true, status); err != nil {
 			t.Fatal(err)
 		}
 		var reply entity.API4ConversationMessage
@@ -134,7 +135,9 @@ func TestAgentRunPersistsOutcomeStatus(t *testing.T) {
 		status string
 	}{
 		{name: "answer", answer: "final answer", status: "completed"},
-		{name: "empty answer", status: "unknown"},
+		// Message content must be non-blank in the DSL; an empty reply comes
+		// from an omitted optional Begin input (two, so the query fills neither).
+		{name: "empty answer", answer: "{{begin_0@empty}}", status: "unknown"},
 		{name: "unpublished canvas", status: "unknown"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -143,21 +146,25 @@ func TestAgentRunPersistsOutcomeStatus(t *testing.T) {
 			svc := NewAgentService()
 			if err := svc.api4ConversationDAO.Create(t.Context(), testDB, &entity.API4Conversation{
 				ID: "outcome-session", DialogID: "outcome-canvas", UserID: "user-1",
-				Message: json.RawMessage(`[]`), Reference: json.RawMessage(`[]`),
+				Message: json.RawMessage(`[]`),
 			}); err != nil {
 				t.Fatal(err)
 			}
-			if err := svc.persistAgentRunQuestion(t.Context(), "outcome-canvas", "user-1", "outcome-session", "message-1", "question", 1); err != nil {
+			ctx := permission.WithIdentity(t.Context(), "user-1", "")
+			if err := svc.persistAgentRunQuestion(ctx, "outcome-canvas", "outcome-session", "message-1", "question", 1); err != nil {
 				t.Fatal(err)
 			}
 			dsl := map[string]any{"components": map[string]any{
-				"begin_0":   map[string]any{"obj": map[string]any{"component_name": "Begin", "params": map[string]any{}}, "downstream": []any{"message_0"}},
+				"begin_0": map[string]any{"obj": map[string]any{"component_name": "Begin", "params": map[string]any{"inputs": map[string]any{
+					"empty": map[string]any{"type": "line", "optional": true},
+					"other": map[string]any{"type": "line", "optional": true},
+				}}}, "downstream": []any{"message_0"}},
 				"message_0": map[string]any{"obj": map[string]any{"component_name": "Message", "params": map[string]any{"text": tt.answer}}, "upstream": []any{"begin_0"}},
 			}, "path": []any{"begin_0", "message_0"}}
 			if tt.name == "unpublished canvas" {
 				dsl = nil
 			}
-			if _, err := svc.buildRunFunc("outcome-canvas", nil, dsl)(t.Context(), map[string]any{
+			if _, err := svc.buildRunFunc("outcome-canvas", nil, dsl)(ctx, map[string]any{
 				"__session_id__": "outcome-session", "__message_id__": "message-1", "user_id": "user-1", "user_input": "question",
 			}); err != nil {
 				t.Fatal(err)
@@ -168,6 +175,43 @@ func TestAgentRunPersistsOutcomeStatus(t *testing.T) {
 			}
 			if reply.Status == nil || *reply.Status != tt.status {
 				t.Fatalf("assistant status = %v, want %s", reply.Status, tt.status)
+			}
+		})
+	}
+}
+
+func TestCreateAgentRunSessionSource(t *testing.T) {
+	testDB := setupServiceTestDB(t)
+	pushServiceDB(t, testDB)
+	svc := NewAgentService()
+
+	tests := []struct {
+		name      string
+		sessionID string
+		channel   bool
+		want      string
+	}{
+		{name: "ordinary run", sessionID: "session-agent", want: string(entity.AgentSessionSourceAgent)},
+		{name: "channel run", sessionID: "session-channel", channel: true, want: string(entity.AgentSessionSourceChatChannel)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := permission.WithIdentity(t.Context(), "user-1", "user-1")
+			if tt.channel {
+				ctx = context.WithValue(ctx, channelAgentRunContextKey{}, true)
+			}
+			if err := svc.createAgentRunSession(ctx, tt.sessionID, "canvas-source", nil, "hello"); err != nil {
+				t.Fatalf("createAgentRunSession: %v", err)
+			}
+			session, err := dao.NewAPI4ConversationDAO().GetMetadataBySessionID(t.Context(), testDB, tt.sessionID, "canvas-source")
+			if err != nil {
+				t.Fatalf("load session: %v", err)
+			}
+			if session == nil {
+				t.Fatal("session not found")
+			}
+			if session.Source == nil || *session.Source != tt.want {
+				t.Fatalf("session source = %v, want %q", session.Source, tt.want)
 			}
 		})
 	}
@@ -209,24 +253,24 @@ func TestPersistAgentRunSessionPreservesThinking(t *testing.T) {
 	t.Cleanup(func() { dao.DB = originalDB })
 
 	if err := dao.NewAPI4ConversationDAO().Create(t.Context(), testDB, &entity.API4Conversation{
-		ID:        "session-think",
-		DialogID:  "canvas-think",
-		UserID:    "user-1",
-		Message:   json.RawMessage(`[]`),
-		Reference: json.RawMessage(`[]`),
+		ID:       "session-think",
+		DialogID: "canvas-think",
+		UserID:   "user-1",
+		Message:  json.RawMessage(`[]`),
 	}); err != nil {
 		t.Fatalf("create session: %v", err)
 	}
 
 	svc := NewAgentService()
-	if err := svc.persistAgentRunQuestion(t.Context(), "canvas-think", "user-1", "session-think", "msg-think-1", "question", 1); err != nil {
+	ctx := permission.WithIdentity(t.Context(), "user-1", "")
+	if err := svc.persistAgentRunQuestion(ctx, "canvas-think", "session-think", "msg-think-1", "question", 1); err != nil {
 		t.Fatalf("persist question: %v", err)
 	}
-	if err := svc.persistAgentRunSession(context.Background(), "canvas-think", "user-1", "session-think", "msg-think-1", "question", "final answer", "reasoning trace", map[string]interface{}{}, nil, nil, true, "completed"); err != nil {
+	if err := svc.persistAgentRunSession(permission.WithIdentity(context.Background(), "user-1", ""), "canvas-think", "session-think", "msg-think-1", "question", "final answer", "reasoning trace", map[string]interface{}{}, nil, nil, true, "completed"); err != nil {
 		t.Fatalf("persist: %v", err)
 	}
 
-	conv, err := dao.NewAPI4ConversationDAO().GetByID(t.Context(), testDB, "session-think")
+	conv, err := dao.NewAPI4ConversationDAO().GetByID(t.Context(), testDB, "session-think", dao.ConversationHistoryOptions{IncludeReference: true})
 	if err != nil {
 		t.Fatalf("reload session: %v", err)
 	}
@@ -268,12 +312,12 @@ func TestPersistAgentRunSessionPreservesThinking(t *testing.T) {
 	}
 	sqlDB.SetMaxOpenConns(1)
 	svc.activeSessions["session-think"] = &activeAgentRun{sessionID: "session-think"}
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(serviceTestContext(t, "user-1", "user-1"), 5*time.Second)
 	defer cancel()
 	results := make(chan error, 2)
 	for _, question := range []string{"concurrent question 1", "concurrent question 2"} {
 		go func(question string) {
-			events, err := svc.RunAgent(ctx, "user-1", "canvas-think", "session-think", "", question, nil)
+			events, err := svc.RunAgent(ctx, "canvas-think", "session-think", "", question, nil)
 			if err == nil {
 				for event := range events {
 					if event.Type == "error" {
@@ -310,13 +354,13 @@ func TestPersistAgentRunSessionPreservesThinking(t *testing.T) {
 			t.Fatalf("concurrent run: %v", err)
 		}
 	}
-	conv, err = dao.NewAPI4ConversationDAO().GetByID(ctx, testDB, "session-think")
+	conv, err = dao.NewAPI4ConversationDAO().GetByID(ctx, testDB, "session-think", dao.ConversationHistoryOptions{IncludeReference: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	messages = parseMessages(conv.Message)
-	if len(messages) != 6 || len(parseReferenceList(conv.Reference)) != 3 {
-		t.Fatalf("concurrent turns were lost: messages=%s references=%s", conv.Message, conv.Reference)
+	if len(messages) != 6 || messages[1]["reference"] == nil || messages[3]["reference"] == nil || messages[5]["reference"] == nil {
+		t.Fatalf("concurrent turns were lost: messages=%s", conv.Message)
 	}
 	for _, index := range []int{2, 4} {
 		if messages[index]["role"] != "user" || messages[index+1]["role"] != "assistant" || messages[index]["id"] != messages[index+1]["id"] {

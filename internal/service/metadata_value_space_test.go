@@ -347,7 +347,7 @@ func TestApplyMetaDataFilter_ShowsTheAggregatedValueSpace(t *testing.T) {
 	// What the capped scan saw: the late value is missing from it.
 	metas := common.MetaData{"phase": {"early": {"doc-1"}}}
 
-	ApplyMetaDataFilter(t.Context(), map[string]interface{}{"method": "auto"}, metas, "which phase?", chatModel, nil, []string{"kb-1"})
+	ApplyMetaDataFilter(t.Context(), map[string]interface{}{"method": "auto"}, metas, "which phase?", &ChatModelRef{Model: chatModel}, nil, []string{"kb-1"})
 
 	if driver.calls != 1 {
 		t.Fatalf("model calls: got %d, want 1", driver.calls)
@@ -370,7 +370,7 @@ func TestApplyMetaDataFilter_SkipsFilteringOnIncompleteValueSpace(t *testing.T) 
 				filter["semi_auto"] = []interface{}{"phase"}
 			}
 
-			docIDs := ApplyMetaDataFilter(t.Context(), filter, metas, "which phase?", chatModel, []string{"doc-1"}, []string{"kb-1"})
+			docIDs := ApplyMetaDataFilter(t.Context(), filter, metas, "which phase?", &ChatModelRef{Model: chatModel}, []string{"doc-1"}, []string{"kb-1"})
 
 			if driver.calls != 0 {
 				t.Errorf("the model was asked to pick from a partial value space (%d calls)", driver.calls)
@@ -389,7 +389,7 @@ func TestApplyMetaDataFilter_FallsBackToFlattenedMetaOnLookupError(t *testing.T)
 	chatModel, driver := newCapturingFilterModel(t)
 	metas := common.MetaData{"phase": {"early": {"doc-1"}}}
 
-	ApplyMetaDataFilter(t.Context(), map[string]interface{}{"method": "auto"}, metas, "which phase?", chatModel, nil, []string{"kb-1"})
+	ApplyMetaDataFilter(t.Context(), map[string]interface{}{"method": "auto"}, metas, "which phase?", &ChatModelRef{Model: chatModel}, nil, []string{"kb-1"})
 
 	if driver.calls != 1 {
 		t.Fatalf("model calls: got %d, want 1", driver.calls)

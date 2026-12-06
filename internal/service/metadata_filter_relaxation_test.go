@@ -40,7 +40,7 @@ func TestGeneratedMetadataRelaxation(t *testing.T) {
 			}
 			before, _ := json.Marshal(filter)
 			var diag common.MetadataFilterDiagnostic
-			got := ApplyMetaDataFilterWithDiagnostics(context.Background(), filter, meta, "question", metaFilterChatModel(tc.answer), tc.base, nil, &diag)
+			got := ApplyMetaDataFilterWithDiagnostics(context.Background(), filter, meta, "question", &ChatModelRef{Model: metaFilterChatModel(tc.answer)}, tc.base, nil, &diag)
 			sort.Strings(got)
 			if !reflect.DeepEqual(got, tc.want) {
 				t.Fatalf("scope=%v want=%v diagnostic=%+v", got, tc.want, diag)
@@ -65,7 +65,7 @@ func TestMetadataScopeUsesGeneratedRelaxation(t *testing.T) {
 		filter := map[string]interface{}{"method": "semi_auto", "semi_auto": []interface{}{"project", "phase"}, "relax_generated_keys": []interface{}{"phase"}}
 		meta := common.MetaData{"project": {"P": {"p1"}, "Q": {"q1"}}, "phase": {"sp": {"p1", "q1"}}}
 		var diagnostic common.MetadataFilterDiagnostic
-		scope := ApplyMetaDataScopeWithDiagnostics(context.Background(), filter, meta, "question", metaFilterChatModel(`{"conditions":[{"key":"project","op":"=","value":"P"},{"key":"phase","op":"=","value":"rp"}],"logic":"and"}`), []string{"p1", "q1"}, nil, config, &diagnostic)
+		scope := ApplyMetaDataScopeWithDiagnostics(context.Background(), filter, meta, "question", &ChatModelRef{Model: metaFilterChatModel(`{"conditions":[{"key":"project","op":"=","value":"P"},{"key":"phase","op":"=","value":"rp"}],"logic":"and"}`)}, []string{"p1", "q1"}, nil, config, &diagnostic)
 		if !reflect.DeepEqual(scope.DocIDs, []string{"p1"}) || !diagnostic.RelaxationAttempted || diagnostic.RelaxationStatus != "applied" {
 			t.Fatalf("active=%v scope=%+v diagnostic=%+v", active, scope, diagnostic)
 		}
@@ -75,7 +75,7 @@ func TestMetadataScopeUsesGeneratedRelaxation(t *testing.T) {
 func TestGeneratedRelaxationWithNilDiagnostics(t *testing.T) {
 	filter := map[string]interface{}{"method": "semi_auto", "semi_auto": []interface{}{"project", "phase"}, "relax_generated_keys": []string{"phase"}}
 	meta := common.MetaData{"project": {"P": {"p1"}}, "phase": {"sp": {"p1"}}}
-	got := ApplyMetaDataFilterWithDiagnostics(context.Background(), filter, meta, "question", metaFilterChatModel(`{"conditions":[{"key":"project","op":"=","value":"P"},{"key":"phase","op":"=","value":"rp"}],"logic":"and"}`), nil, nil, nil)
+	got := ApplyMetaDataFilterWithDiagnostics(context.Background(), filter, meta, "question", &ChatModelRef{Model: metaFilterChatModel(`{"conditions":[{"key":"project","op":"=","value":"P"},{"key":"phase","op":"=","value":"rp"}],"logic":"and"}`)}, nil, nil, nil)
 	if !reflect.DeepEqual(got, []string{"p1"}) {
 		t.Fatalf("scope=%v", got)
 	}

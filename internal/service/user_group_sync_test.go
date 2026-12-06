@@ -24,9 +24,9 @@ import (
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 
+	"ragflow/internal/common"
 	"ragflow/internal/entity"
 	"ragflow/internal/service/oauth"
-	"ragflow/internal/common"
 )
 
 // setupSharedTestDB opens a named in-memory SQLite database (shared by all
@@ -92,7 +92,7 @@ func TestSyncTeamMemberships(t *testing.T) {
 	owned := createTestAccount(t, db, "owned@example.com")       // managed, user is an owner there
 	everyone := createTestAccount(t, db, "everyone@example.com") // default team
 	manual := createTestAccount(t, db, "manual@example.com")     // not managed by the sync
-	addMembership(t, db, user.ID, sales.ID, TenantRoleInvite, "1")
+	addMembership(t, db, user.ID, sales.ID, "", entity.TenantMembershipStatusInvited)
 	addMembership(t, db, user.ID, legacy.ID, TenantRoleNormal, "1")
 	addMembership(t, db, user.ID, owned.ID, TenantRoleOwner, "1")
 	addMembership(t, db, user.ID, manual.ID, TenantRoleNormal, "1")

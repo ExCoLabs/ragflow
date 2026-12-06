@@ -110,9 +110,9 @@ void test_multi_thread() {
     }
 }
 
-// Test case 3: tokens longer than the analyzer's 12 KB lowercase buffer.
-// ToLower() used to memcpy them into that fixed buffer, corrupting the heap;
-// under the Slovak split a long accented run is a single token. Build with
+// Test case 3: tokens longer than the analyzer's initial 12 KB lowercase
+// buffer, and input ending in a truncated UTF-8 sequence. Under the Slovak
+// split a long accented run is a single token. Build with
 // -DENABLE_ASAN=ON for this test to catch an overflow, not just a wrong result.
 void test_long_tokens() {
     std::cout << "Test 3: tokens longer than the lowercase buffer..." << std::endl;
@@ -132,8 +132,9 @@ void test_long_tokens() {
         accented_folded += "so";
     }
     const std::string ascii(20000, 'A');
-    // Ends in the lead byte of a 2-byte sequence: StrQ2B read past the end.
-    // Invalid UTF-8 tokenizes to nothing, so only the absence of a crash counts.
+    // Ends in the lead byte of a 2-byte sequence, which full-width folding
+    // must not read past. OpenCC rejects invalid UTF-8, so the call may fail;
+    // only the absence of a crash counts.
     const std::string truncated = "pôdorys \xC3";
 
     bool all_passed = true;
@@ -141,20 +142,23 @@ void test_long_tokens() {
         const char* language;
         std::string text;
         std::string expected; // empty: only the absence of a crash is checked
+        bool may_fail;
     } cases[] = {
-        {"Slovak", accented, accented_folded},
-        {"English", ascii, std::string(20000, 'a')},
-        {"Slovak", ascii, ""},
-        {"Slovak", truncated, ""},
+        {"Slovak", accented, accented_folded, false},
+        {"English", ascii, std::string(20000, 'a'), false},
+        {"English", accented, "", false},
+        {"Slovak", ascii, "", false},
+        {"Slovak", truncated, "", true},
+        {"English", truncated, "", true},
     };
     for (const auto& c : cases) {
         RAGAnalyzer_SetLanguage(handle, c.language);
 
         char* tokens = RAGAnalyzer_Tokenize(handle, c.text.c_str());
-        if (tokens == nullptr) {
+        if (tokens == nullptr && !c.may_fail) {
             std::cerr << c.language << " Tokenize(" << c.text.size() << " bytes): null result" << std::endl;
             all_passed = false;
-        } else if (!c.expected.empty() && c.expected != tokens) {
+        } else if (tokens != nullptr && !c.expected.empty() && c.expected != tokens) {
             std::cerr << c.language << " Tokenize(" << c.text.size() << " bytes): got " << strlen(tokens)
                       << " bytes, want the whole token lowercased (" << c.expected.size() << " bytes)" << std::endl;
             all_passed = false;
@@ -162,7 +166,7 @@ void test_long_tokens() {
         free(tokens);
 
         RAGTokenList* list = RAGAnalyzer_TokenizeWithPosition(handle, c.text.c_str());
-        if (list == nullptr) {
+        if (list == nullptr && !c.may_fail) {
             std::cerr << c.language << " TokenizeWithPosition(" << c.text.size() << " bytes): null result" << std::endl;
             all_passed = false;
         }

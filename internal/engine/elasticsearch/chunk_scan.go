@@ -78,7 +78,7 @@ func ScanBody(datasetID string, opts ScanOptions) map[string]interface{} {
 	return body
 }
 
-type scrollPage struct {
+type chunkScanPage struct {
 	ScrollID string `json:"_scroll_id"`
 	Hits     struct {
 		Hits []struct {
@@ -102,7 +102,7 @@ func (e *Engine) ScanChunks(ctx context.Context, indexName, datasetID string, op
 		Body:   bytes.NewReader(body),
 		Scroll: scanKeepAlive,
 	}.Do(ctx, e.client)
-	page, err := decodeScrollPage(res, err)
+	page, err := decodeChunkScanPage(res, err)
 	if err != nil {
 		return fmt.Errorf("scan %s: %w", indexName, err)
 	}
@@ -131,7 +131,7 @@ func (e *Engine) ScanChunks(ctx context.Context, indexName, datasetID string, op
 			"scroll_id": scrollID,
 		})
 		res, err := esapi.ScrollRequest{Body: bytes.NewReader(scrollBody)}.Do(ctx, e.client)
-		page, err = decodeScrollPage(res, err)
+		page, err = decodeChunkScanPage(res, err)
 		if err != nil {
 			return fmt.Errorf("scroll %s: %w", indexName, err)
 		}
@@ -142,8 +142,8 @@ func (e *Engine) ScanChunks(ctx context.Context, indexName, datasetID string, op
 	return nil
 }
 
-// decodeScrollPage decodes a search or scroll response.
-func decodeScrollPage(res *esapi.Response, err error) (*scrollPage, error) {
+// decodeChunkScanPage decodes a search or scroll response.
+func decodeChunkScanPage(res *esapi.Response, err error) (*chunkScanPage, error) {
 	if err != nil {
 		return nil, err
 	}
@@ -152,7 +152,7 @@ func decodeScrollPage(res *esapi.Response, err error) (*scrollPage, error) {
 		bodyBytes, _ := io.ReadAll(res.Body)
 		return nil, fmt.Errorf("%s: %s", res.Status(), string(bodyBytes))
 	}
-	var page scrollPage
+	var page chunkScanPage
 	if err := json.NewDecoder(res.Body).Decode(&page); err != nil {
 		return nil, fmt.Errorf("failed to parse response: %w", err)
 	}
@@ -194,7 +194,7 @@ func (e *Engine) FirstChunkText(ctx context.Context, indexName, datasetID, docID
 		Index: []string{indexName},
 		Body:  bytes.NewReader(body),
 	}.Do(ctx, e.client)
-	page, err := decodeScrollPage(res, err)
+	page, err := decodeChunkScanPage(res, err)
 	if err != nil {
 		return "", false, fmt.Errorf("first chunk of %s: %w", docID, err)
 	}

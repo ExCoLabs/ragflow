@@ -15,7 +15,11 @@
  */
 
 import { IngestionTaskStatus } from '@/constants/knowledge';
-import kbService, { listDocument } from '@/services/knowledge-service';
+import kbService, {
+  documentFilter,
+  documentStatusCounts,
+  listDocument,
+} from '@/services/knowledge-service';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import React from 'react';
@@ -24,6 +28,8 @@ jest.mock('@/services/knowledge-service', () => ({
   __esModule: true,
   default: { documentIngest: jest.fn() },
   listDocument: jest.fn(),
+  documentFilter: jest.fn(),
+  documentStatusCounts: jest.fn(),
 }));
 
 jest.mock('@/components/list-filter-bar/use-handle-filter-submit', () => ({
@@ -77,9 +83,16 @@ jest.mock('@/pages/dataset/dataset/use-select-filters', () => ({
   EMPTY_METADATA_FIELD: 'empty_metadata',
 }));
 
-import { useFetchDocumentList, useRunDocument } from '../use-document-request';
+import {
+  useFetchDocumentList,
+  useFetchDocumentStatusCounts,
+  useGetDocumentFilter,
+  useRunDocument,
+} from '../use-document-request';
 
 const mockList = jest.mocked(listDocument);
+const mockFilter = jest.mocked(documentFilter);
+const mockStatusCounts = jest.mocked(documentStatusCounts);
 const mockIngest = jest.mocked(kbService.documentIngest);
 
 // Declared locally: an imported binding used in a type position breaks the
@@ -106,6 +119,18 @@ const listResult = (doc: ChainDocument) => ({
 // through the real React Query runtime.
 const useCancelChain = () => ({
   list: useFetchDocumentList(true),
+  run: useRunDocument(),
+});
+
+// The dataset page with the filter popover and the cancel control mounted.
+const useStatusPollChain = () => ({
+  list: useFetchDocumentList(true),
+  filter: useGetDocumentFilter(),
+  statusCounts: useFetchDocumentStatusCounts(),
+});
+
+const useStartStatusChain = () => ({
+  statusCounts: useFetchDocumentStatusCounts(),
   run: useRunDocument(),
 });
 
@@ -149,6 +174,77 @@ describe('document cancel chain (list polling + stop-loss retry)', () => {
 
   afterEach(() => {
     jest.useRealTimers();
+  });
+
+  it('refreshes the pending counts when a parse start succeeds', async () => {
+    mockStatusCounts
+      .mockResolvedValueOnce({
+        data: {
+          code: 0,
+          data: { filter: { ingestion_status: { UNSTART: 1 } } },
+        },
+      } as never)
+      .mockResolvedValue({
+        data: {
+          code: 0,
+          data: { filter: { ingestion_status: { SCHEDULED: 1 } } },
+        },
+      } as never);
+    mockIngest.mockResolvedValue({ data: { code: 0 } } as never);
+
+    const { result } = renderHook(useStartStatusChain, {
+      wrapper: makeWrapper(),
+    });
+    await waitFor(() =>
+      expect(result.current.statusCounts).toEqual({ UNSTART: 1 }),
+    );
+
+    await act(async () => {
+      await result.current.run.runDocumentByIds({
+        documentIds: ['doc-start'],
+        run: 1,
+      });
+    });
+
+    await waitFor(() =>
+      expect(result.current.statusCounts).toEqual({ SCHEDULED: 1 }),
+    );
+    expect(mockStatusCounts).toHaveBeenCalledTimes(2);
+    expect(mockFilter).not.toHaveBeenCalled();
+  });
+
+  it('refreshes the status counts on every list poll without refetching the opened filter', async () => {
+    mockList.mockResolvedValue(
+      listResult(makeDoc('doc-poll', IngestionTaskStatus.RUNNING)) as never,
+    );
+    mockFilter.mockResolvedValue({
+      data: { code: 0, data: { filter: { suffix: { pdf: 1 } } } },
+    } as never);
+    mockStatusCounts.mockResolvedValue({
+      data: { code: 0, data: { filter: { ingestion_status: { RUNNING: 1 } } } },
+    } as never);
+
+    const { result } = renderHook(useStatusPollChain, {
+      wrapper: makeWrapper(),
+    });
+    await waitFor(() =>
+      expect(result.current.statusCounts).toEqual({ RUNNING: 1 }),
+    );
+
+    act(() => {
+      result.current.filter.onOpenChange(true);
+    });
+    await waitFor(() => expect(mockFilter).toHaveBeenCalledTimes(1));
+    const listCalls = mockList.mock.calls.length;
+    const statusCalls = mockStatusCounts.mock.calls.length;
+
+    await advanceSeconds(11);
+
+    expect(mockList.mock.calls.length).toBeGreaterThanOrEqual(listCalls + 2);
+    expect(mockStatusCounts.mock.calls.length).toBeGreaterThanOrEqual(
+      statusCalls + 2,
+    );
+    expect(mockFilter).toHaveBeenCalledTimes(1);
   });
 
   it('keeps polling fast after the click and re-sends the cancel once it is overdue', async () => {

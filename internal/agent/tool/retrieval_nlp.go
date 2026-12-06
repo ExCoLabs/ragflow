@@ -68,6 +68,7 @@ package tool
 import (
 	"context"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -163,7 +164,7 @@ type NLPRetrievalAdapter struct {
 // RetrievalModelConstructors constructs typed models for retrieval without
 // exposing provider drivers or API credentials to the agent-tool package.
 type RetrievalModelConstructors struct {
-	Embedding func(ctx context.Context, tenantID, modelRef string) (*modelModule.EmbeddingModel, error)
+	Embedding func(ctx context.Context, dataset *entity.Knowledgebase) (*modelModule.EmbeddingModel, error)
 	Chat      func(ctx context.Context, tenantID, modelRef string) (*modelModule.ChatModel, error)
 	Rerank    func(ctx context.Context, tenantID, modelRef string) (*modelModule.RerankModel, error)
 }
@@ -185,6 +186,7 @@ type retrievalEnhancer interface {
 		ctx context.Context,
 		filter map[string]any,
 		query string,
+		tenantID string,
 		chatModel *modelModule.ChatModel,
 		baseDocIDs []string,
 		kbIDs []string,
@@ -195,14 +197,6 @@ type retrievalEnhancer interface {
 		question string,
 		kbs []*entity.Knowledgebase,
 	) map[string]float64
-	EnhanceTOC(
-		ctx context.Context,
-		chatModel *modelModule.ChatModel,
-		tenantIDs, kbIDs []string,
-		question string,
-		topN int,
-		chunks []map[string]any,
-	) ([]map[string]any, error)
 	RetrieveByChildren(
 		ctx context.Context,
 		chunks []map[string]any,
@@ -277,9 +271,11 @@ func (a *NLPRetrievalAdapter) Search(ctx context.Context, db *gorm.DB, req Retri
 	if err != nil {
 		return nil, err
 	}
-	if len(datasets.tenantIDs) != 1 {
-		return nil, fmt.Errorf("retrieval: datasets span multiple tenants")
-	}
+	// The datasets may span tenants: a team-shared dataset stays in the sharing
+	// tenant's index while the conversation reading it lives in the caller's.
+	// Both legs below are already per-dataset (nlp searches one index per tenant,
+	// and the embedding-model validation requires a single base model), so the
+	// scope is the full tenant set, not one tenant.
 	requestScope := runtime.RequestScopeFromContext(ctx)
 	requestScoped, err := requestScope.AppliesTo(datasets.kbIDs)
 	if err != nil {
@@ -296,9 +292,7 @@ func (a *NLPRetrievalAdapter) Search(ctx context.Context, db *gorm.DB, req Retri
 		}()
 	}
 	scopeEnabled := req.ProjectID != "" || requestScoped || len(modelConditions) > 0
-	// Dataset authorization must use the caller identity established by the
-	// agent run, not req.UserID, which is a configurable per-user memory filter.
-	if err := authorizeRetrievalDatasets(ctx, db, datasets.kbIDs); err != nil {
+	if ctx, err = authorizeRetrievalDatasets(ctx, db, datasets.kbIDs); err != nil {
 		return nil, err
 	}
 	if err := validateEmbeddingModels(ctx, db, datasets.kbs); err != nil {
@@ -348,19 +342,7 @@ func (a *NLPRetrievalAdapter) Search(ctx context.Context, db *gorm.DB, req Retri
 	}
 	query = retrievalUserPrefixPattern.ReplaceAllString(query, "")
 	vectorOnly := req.KeywordsSimilarityWeight != nil && *req.KeywordsSimilarityWeight < 0.01
-	// rank_feature (Python retrieve: rank_feature=label_question(question,
-	// self.kbs)). Prefer a feature supplied on the request (computed by RAGTools
-	// from its own KB objects) so the agentic tool stays authoritative; fall
-	// back to the enhancer, which resolves the KB objects itself.
-	var rankFeature map[string]float64
-	if req.RankFeature != nil && len(*req.RankFeature) > 0 {
-		rankFeature = *req.RankFeature
-	} else if a.enhancer != nil && !vectorOnly {
-		// Rank features are extra scoring clauses on the TEXT leg; a
-		// vector-only request has no text leg, so labelling the question would
-		// be a tag lookup whose result nothing consumes.
-		rankFeature = a.enhancer.LabelQuestion(ctx, query, datasets.kbs)
-	}
+	rankFeature := resolveRankFeature(ctx, req.RankFeature, a.enhancer, query, datasets.kbs, vectorOnly)
 	rerankModel, err := a.resolveRerankModel(ctx, req, datasets.kbs[0].TenantID)
 	if err != nil {
 		return nil, err
@@ -386,7 +368,7 @@ func (a *NLPRetrievalAdapter) Search(ctx context.Context, db *gorm.DB, req Retri
 			}
 			attemptDocIDs = attemptScopeIDs
 		}
-		out, err := a.retrieve(ctx, req, datasets, attemptDocIDs, attemptScopeIDs, scopeEnabled, chatModel, query, rankFeature, rerankModel, embeddingModel, fetchN, topN)
+		out, err := a.retrieve(ctx, db, req, datasets, attemptDocIDs, attemptScopeIDs, scopeEnabled, chatModel, query, rankFeature, rerankModel, embeddingModel, fetchN, topN)
 		if err != nil {
 			return nil, err
 		}
@@ -442,7 +424,7 @@ func (a *NLPRetrievalAdapter) Search(ctx context.Context, db *gorm.DB, req Retri
 			// dataset binding and any project scope still narrow the pool.
 			attemptScopeIDs = append([]string(nil), docIDs...)
 		}
-		out, err = a.retrieve(ctx, req, datasets, attemptDocIDs, attemptScopeIDs, scopeEnabled, chatModel, query, rankFeature, rerankModel, embeddingModel, fetchN, topN)
+		out, err = a.retrieve(ctx, db, req, datasets, attemptDocIDs, attemptScopeIDs, scopeEnabled, chatModel, query, rankFeature, rerankModel, embeddingModel, fetchN, topN)
 		if err != nil {
 			return nil, err
 		}
@@ -510,6 +492,7 @@ func topChunkScore(chunks []RetrievalChunk) float64 {
 
 func (a *NLPRetrievalAdapter) retrieve(
 	ctx context.Context,
+	db *gorm.DB,
 	req RetrievalRequest,
 	datasets *resolvedDatasets,
 	docIDs, scopeDocIDs []string,
@@ -539,7 +522,7 @@ func (a *NLPRetrievalAdapter) retrieve(
 			chunkMeta = common.MergeChunkMetaScopes(filterMeta, chunkMeta)
 		} else {
 			docIDs, err = a.enhancer.FilterDocuments(
-				ctx, req.MetaDataFilter, query, chatModel, append([]string(nil), docIDs...), datasets.kbIDs, req.Diagnostics,
+				ctx, req.MetaDataFilter, query, datasets.kbs[0].TenantID, chatModel, append([]string(nil), docIDs...), datasets.kbIDs, req.Diagnostics,
 			)
 		}
 		if req.Explicit != nil {
@@ -566,13 +549,73 @@ func (a *NLPRetrievalAdapter) retrieve(
 	nlpReq.Language = entity.KnowledgebasesLanguage(datasets.kbs)
 	nlpReq.RerankModel = rerankModel
 	nlpReq.ChunkMeta = chunkMeta
-	if rankFeature != nil {
-		nlpReq.RankFeature = &rankFeature
-	}
+	nlpReq.RankFeature = &rankFeature
 
-	res, err := a.svc.Retrieval(ctx, nlpReq)
-	if err != nil {
-		return nil, err
+	// Group failover: when exactly one of the embedding/rerank references is
+	// a gp- group, an invocation failure flips that group's current member
+	// inactive and the retrieval retries on the next member. The pipeline up
+	// to this point is read-only, so the engine query replays safely. With
+	// both behind groups the failing side cannot be attributed to one group,
+	// so failover covers the single-group case — the same contract as
+	// DatasetService.SearchDatasets.
+	embdRef := ""
+	if kb := datasets.kbs[0]; kb != nil {
+		embdRef = kb.EmbdID
+		if kb.TenantEmbdID != nil && strings.TrimSpace(*kb.TenantEmbdID) != "" {
+			embdRef = *kb.TenantEmbdID
+		}
+	}
+	failoverType, failoverRef := nlp.RetrievalFailoverTarget(embdRef, req.RerankID)
+
+	var res *nlp.RetrievalResult
+	if failoverType == 0 {
+		res, err = a.svc.Retrieval(ctx, nlpReq)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		type retrievalModels struct {
+			embedding *modelModule.EmbeddingModel
+			rerank    *modelModule.RerankModel
+		}
+		resolveModels := func(ctx context.Context) (*retrievalModels, error) {
+			embeddingModel, rerr := a.resolveEmbeddingModel(ctx, datasets.kbs[0])
+			if rerr != nil {
+				return nil, rerr
+			}
+			rerankModel, rerr := a.resolveRerankModel(ctx, req, datasets.kbs[0].TenantID)
+			if rerr != nil {
+				return nil, rerr
+			}
+			return &retrievalModels{embedding: embeddingModel, rerank: rerankModel}, nil
+		}
+		// Only flip when the failing side is the model behind the group:
+		// document engine outages and request errors say nothing about the
+		// member's health, so they must not deactivate a healthy member.
+		failoverCanRetry := nlp.RetrievalFailoverCanRetry(failoverType)
+		retErr := dao.InvokeWithGroupFailover(ctx, db, datasets.kbs[0].TenantID, failoverType, failoverRef,
+			resolveModels, nil,
+			func(ctx context.Context, resolved *retrievalModels) error {
+				attempt := *nlpReq
+				attempt.EmbeddingModel = resolved.embedding
+				attempt.RerankModel = resolved.rerank
+				r, invErr := a.svc.Retrieval(ctx, &attempt)
+				if invErr != nil {
+					return invErr
+				}
+				res = r
+				return nil
+			}, func(m *retrievalModels) string {
+				// Name the model this failover type actually invokes: the
+				// flip retires exactly that member, never a re-picked one.
+				if failoverType == entity.ModelTypeEmbedding {
+					return m.embedding.ModelID
+				}
+				return m.rerank.ModelID
+			}, failoverCanRetry)
+		if retErr != nil {
+			return nil, retErr
+		}
 	}
 	if res == nil || len(res.Chunks) == 0 {
 		return []RetrievalChunk{}, nil
@@ -584,23 +627,6 @@ func (a *NLPRetrievalAdapter) retrieve(
 	rawChunks = preferNewestDocVersions(rawChunks)
 	if len(rawChunks) > topN {
 		rawChunks = rawChunks[:topN]
-	}
-	if req.TOCEnhance {
-		if a.enhancer == nil {
-			return nil, fmt.Errorf("retrieval: TOC enhancement service is not configured")
-		}
-		rawChunks, err = a.enhancer.EnhanceTOC(
-			ctx,
-			chatModel,
-			datasets.tenantIDs,
-			datasets.kbIDs,
-			query,
-			topN,
-			rawChunks,
-		)
-		if err != nil {
-			common.Warn("agent retrieval: TOC enhancement failed; using retrieval results", zap.Error(err))
-		}
 	}
 	if a.enhancer != nil {
 		rawChunks = a.enhancer.RetrieveByChildren(ctx, rawChunks, datasets.tenantIDs)
@@ -614,6 +640,37 @@ func (a *NLPRetrievalAdapter) retrieve(
 		out = append(out, translateChunk(raw))
 	}
 	return out, nil
+}
+
+// resolveRankFeature resolves the rank features handed to the nlp layer, which
+// takes them as *map and distinguishes "unset" from "empty". The result is never
+// nil: a nil map leaves that pointer unset and the nlp layer substitutes its
+// {pagerank_fea: 10} default.
+func resolveRankFeature(
+	ctx context.Context,
+	requested *map[string]float64,
+	enhancer retrievalEnhancer,
+	query string,
+	kbs []*entity.Knowledgebase,
+	vectorOnly bool,
+) map[string]float64 {
+	// A caller-supplied feature (computed by RAGTools from its own KB objects) is
+	// authoritative: nil means "said nothing, label it", an empty map means
+	// "there are none" and must not turn into a label lookup.
+	if requested != nil {
+		return maps.Clone(*requested)
+	}
+	// Only the engine-side clause needs a text leg, so a dense-only request is not
+	// labelled. The features still reach the similarity - with no scored bool, the
+	// nlp layer applies them locally - so a caller-supplied feature keeps its
+	// effect in vector-only mode and only the enhancer fallback is skipped.
+	if enhancer == nil || vectorOnly {
+		return map[string]float64{}
+	}
+	if labels := enhancer.LabelQuestion(ctx, query, kbs); labels != nil {
+		return maps.Clone(labels)
+	}
+	return map[string]float64{}
 }
 
 func nlpRequestFromRetrieval(
@@ -632,7 +689,7 @@ func nlpRequestFromRetrieval(
 		PageSize:           topN,
 		EmbeddingModel:     embeddingModel,
 		Aggs:               boolPtr(false),
-		Highlight:          boolPtr(false),
+		Highlight:          boolPtr(req.Highlight),
 		PreferDocVersions:  boolPtr(true),
 		AllowDenseFallback: req.AllowDenseFallback,
 		VectorOnly:         req.KeywordsSimilarityWeight != nil && *req.KeywordsSimilarityWeight < 0.01,
@@ -667,17 +724,6 @@ func nlpRequestFromRetrieval(
 		nlpReq.VectorSimilarityWeight = &vectorSimilarityWeight
 		if *req.KeywordsSimilarityWeight > 0.99 {
 			nlpReq.EmbeddingModel = nil
-		}
-	}
-	// Restrict to ordinary document text chunks with the SAME filter grep_chunks
-	// applies: available_int=1 (must_not available_int<1 semantics so chunks
-	// whose available_int is absent still pass) and must_not exists compile_kwd
-	// to exclude knowledge-compiled products. Setting available_int explicitly
-	// here matches grep exactly (both go through buildBoolQueryFromCondition).
-	if req.OnlyOriginalText {
-		nlpReq.Filter = map[string]interface{}{
-			"available_int": 1,
-			"must_not":      map[string]interface{}{"exists": "compile_kwd"},
 		}
 	}
 	// Restrict to ordinary document text chunks with the SAME filter grep_chunks
@@ -803,11 +849,7 @@ func (a *NLPRetrievalAdapter) resolveEmbeddingModel(
 	if a == nil || a.modelConstructors.Embedding == nil {
 		return nil, fmt.Errorf("retrieval: embedding model constructor is not configured")
 	}
-	modelRef := kb.EmbdID
-	if kb.TenantEmbdID != nil && strings.TrimSpace(*kb.TenantEmbdID) != "" {
-		modelRef = *kb.TenantEmbdID
-	}
-	model, err := a.modelConstructors.Embedding(ctx, kb.TenantID, modelRef)
+	model, err := a.modelConstructors.Embedding(ctx, kb)
 	if err != nil {
 		return nil, fmt.Errorf("retrieval: resolve embedding model for dataset %s: %w", kb.ID, err)
 	}
@@ -820,7 +862,7 @@ func (a *NLPRetrievalAdapter) resolveChatModel(
 	tenantID string,
 ) (*modelModule.ChatModel, error) {
 	method, _ := req.MetaDataFilter["method"].(string)
-	needsChatModel := req.TOCEnhance || method == "auto" || method == "semi_auto"
+	needsChatModel := method == "auto" || method == "semi_auto"
 	if boost, ok := req.MetaDataFilter["boost"].(map[string]any); ok {
 		// The metadata boost has its own LLM modes (service.MetaFilterNeedsLLM).
 		boostMethod, _ := boost["method"].(string)
@@ -875,6 +917,7 @@ func translateChunk(raw map[string]any) RetrievalChunk {
 		MomID:            StringFromMap(raw, "mom_id"),
 		ChunkIndex:       IntFromMap(raw, "chunk_order_int"),
 		PageNum:          IntFromMap(raw, "page_num_int"),
+		Highlight:        StringFromMap(raw, "highlight"),
 		Score:            scoreFromMap(raw),
 		TermSimilarity:   scoreValueFromMap(raw, "term_similarity"),
 		VectorSimilarity: scoreValueFromMap(raw, "vector_similarity"),

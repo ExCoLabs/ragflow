@@ -172,7 +172,7 @@ func (a *NLPRetrievalAdapter) listMetadataValues(ctx context.Context, db *gorm.D
 	if err != nil {
 		return nil, false, fmt.Errorf("retrieval: request scope: %w", err)
 	}
-	if err := authorizeRetrievalDatasets(ctx, db, datasets.kbIDs); err != nil {
+	if ctx, err = authorizeRetrievalDatasets(ctx, db, datasets.kbIDs); err != nil {
 		return nil, false, err
 	}
 

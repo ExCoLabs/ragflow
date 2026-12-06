@@ -18,12 +18,15 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"ragflow/internal/common"
 	"ragflow/internal/entity"
+	"ragflow/internal/permission"
 	"ragflow/internal/server/local"
 	"ragflow/internal/service"
+	"ragflow/internal/service/billing"
 
 	"github.com/gin-gonic/gin"
 )
@@ -34,7 +37,9 @@ type AuthHandler struct {
 }
 
 // ResolveMCPUser applies the same API-key and user-token resolution used by
-// the public MCP route, for the standalone native MCP transport.
+// the public MCP route, for the standalone native MCP transport. Beta tokens
+// are rejected: they are embedded in share links and must not grant the full
+// identity that MCP tools act with.
 func (h *AuthHandler) ResolveMCPUser(ctx context.Context, authorization string) (*entity.User, error) {
 	if authorization == "" {
 		return nil, fmt.Errorf("missing authorization header")
@@ -43,9 +48,12 @@ func (h *AuthHandler) ResolveMCPUser(ctx context.Context, authorization string) 
 		return identity.User, nil
 	}
 	if identity, code, err := h.userService.ResolveAPIToken(ctx, authorization); err == nil && code == common.CodeSuccess {
-		return identity.User, nil
-	}
-	if identity, code, err := h.userService.ResolveBetaAPIToken(ctx, authorization); err == nil && code == common.CodeSuccess {
+		if allowed, err := billing.Get().APIAuthAllowed(ctx, identity.TenantID); !allowed {
+			if err == nil {
+				err = errors.New("access is not allowed")
+			}
+			return nil, err
+		}
 		return identity.User, nil
 	}
 	return nil, fmt.Errorf("invalid authorization")
@@ -93,7 +101,7 @@ func (h *AuthHandler) BetaAuthMiddleware() gin.HandlerFunc {
 		if auth == "" {
 			// Mirror Python's login_required(auth_types=AUTH_BETA): any auth
 			// failure on beta endpoints is a business error, not an HTTP 401.
-			common.ResponseWithCodeData(c, common.CodeDataError, nil, "Authorization is not valid!")
+			common.RespondError(c, common.CodeDataError, "Authorization is not valid!")
 			c.Abort()
 			return
 		}
@@ -104,6 +112,14 @@ func (h *AuthHandler) BetaAuthMiddleware() gin.HandlerFunc {
 		}
 		// Then try a regular API token (non-beta public bot flow).
 		if identity, code, err := h.userService.ResolveAPIToken(ctx, auth); err == nil && code == common.CodeSuccess {
+			if allowed, err := billing.Get().APIAuthAllowed(ctx, identity.TenantID); !allowed {
+				if err == nil {
+					err = errors.New("access is not allowed")
+				}
+				common.RespondError(c, common.CodeForbidden, err.Error())
+				c.Abort()
+				return
+			}
 			setAuthIdentity(c, identity)
 			c.Set("auth_via_api_token", true)
 			c.Next()
@@ -111,6 +127,14 @@ func (h *AuthHandler) BetaAuthMiddleware() gin.HandlerFunc {
 		}
 		// Fall back to beta API token (public bot access).
 		if identity, code, err := h.userService.ResolveBetaAPIToken(ctx, auth); err == nil && code == common.CodeSuccess {
+			if allowed, err := billing.Get().APIAuthAllowed(ctx, identity.TenantID); !allowed {
+				if err == nil {
+					err = errors.New("access is not allowed")
+				}
+				common.RespondError(c, common.CodeForbidden, err.Error())
+				c.Abort()
+				return
+			}
 			setAuthIdentity(c, identity)
 			c.Set("auth_via_beta_token", true)
 			if identity.APIToken != nil && identity.APIToken.DialogID != nil {
@@ -120,7 +144,7 @@ func (h *AuthHandler) BetaAuthMiddleware() gin.HandlerFunc {
 			return
 		}
 		// Mirror Python's login_required(auth_types=AUTH_BETA).
-		common.ResponseWithCodeData(c, common.CodeDataError, nil, "Authorization is not valid!")
+		common.RespondError(c, common.CodeDataError, "Authorization is not valid!")
 		c.Abort()
 	}
 }
@@ -132,7 +156,7 @@ func (h *AuthHandler) AuthMiddleware() gin.HandlerFunc {
 		ctx := c.Request.Context()
 		token := c.GetHeader("Authorization")
 		if token == "" {
-			common.ResponseWithHttpCodeData(c, http.StatusUnauthorized, 401, nil, "Missing Authorization header")
+			common.Respond(c, http.StatusUnauthorized, 401, nil, "Missing Authorization header")
 			c.Abort()
 			return
 		}
@@ -143,24 +167,35 @@ func (h *AuthHandler) AuthMiddleware() gin.HandlerFunc {
 		if err != nil {
 			identity, code, err = h.userService.ResolveAPIToken(ctx, token)
 			if err != nil {
-				common.ResponseWithHttpCodeData(c, http.StatusUnauthorized, code, nil, "Invalid access token")
+				common.Respond(c, http.StatusUnauthorized, code, nil, "Invalid access token")
 				c.Abort()
 				return
 			}
 			authViaAPIToken = true
 		}
 
+		if authViaAPIToken {
+			if allowed, err := billing.Get().APIAuthAllowed(ctx, identity.TenantID); !allowed {
+				if err == nil {
+					err = errors.New("access is not allowed")
+				}
+				common.Respond(c, http.StatusForbidden, common.CodeForbidden, nil, err.Error())
+				c.Abort()
+				return
+			}
+		}
+
 		if identity.User.IsSuperuser != nil && *identity.User.IsSuperuser {
-			common.ResponseWithHttpCodeData(c, http.StatusForbidden, common.CodeForbidden, nil, "Super user shouldn't access the URL")
+			common.Respond(c, http.StatusForbidden, common.CodeForbidden, nil, "Super user shouldn't access the URL")
 			c.Abort()
 			return
 		}
 
 		if !local.IsAdminAvailable() {
-			license := local.GetAdminStatus()
-			errMsg := fmt.Sprintf("server license %s", license.Reason)
+			adminStatus := local.GetAdminStatus()
+			errMsg := fmt.Sprintf("server error: %s", adminStatus.Reason)
 			common.Warn(errMsg)
-			common.ResponseWithHttpCodeData(c, http.StatusServiceUnavailable, common.CodeUnauthorized, "No", errMsg)
+			common.Respond(c, http.StatusServiceUnavailable, common.CodeUnauthorized, nil, errMsg)
 			c.Abort()
 			return
 		}
@@ -176,4 +211,5 @@ func setAuthIdentity(c *gin.Context, identity *service.AuthIdentity) {
 	c.Set("user", identity.User)
 	c.Set("user_id", identity.User.ID)
 	c.Set("tenant_id", identity.TenantID)
+	c.Request = c.Request.WithContext(permission.WithIdentity(c.Request.Context(), identity.User.ID, identity.TenantID))
 }

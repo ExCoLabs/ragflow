@@ -101,10 +101,10 @@ func TestVerifiedDocCopyPruningPreservesUniqueEvidence(t *testing.T) {
 
 func collapseRetrievalRows() []map[string]interface{} {
 	return []map[string]interface{}{
-		{"id": "a1", "content_ltks": "alpha", "content_with_weight": "alpha paragraph", "docnm_kwd": "a.pdf", "kb_id": "kb-1", "_score": 0.9},
-		{"id": "b1", "content_ltks": "alpha", "content_with_weight": "alpha  paragraph\n", "docnm_kwd": "b.pdf", "kb_id": "kb-2", "_score": 0.8},
-		{"id": "a2", "content_ltks": "alpha", "content_with_weight": "alpha distinct", "docnm_kwd": "a.pdf", "kb_id": "kb-1", "_score": 0.7},
-		{"id": "c1", "content_ltks": "alpha", "content_with_weight": "alpha paragraph", "docnm_kwd": "c.pdf", "kb_id": "kb-1", "_score": 0.6},
+		{"id": "a1", "doc_id": "doc-a", "content_ltks": "alpha", "content_with_weight": "alpha paragraph", "docnm_kwd": "a.pdf", "kb_id": "kb-1", "_score": 0.9},
+		{"id": "b1", "doc_id": "doc-b", "content_ltks": "alpha", "content_with_weight": "alpha  paragraph\n", "docnm_kwd": "b.pdf", "kb_id": "kb-2", "_score": 0.8},
+		{"id": "a2", "doc_id": "doc-a", "content_ltks": "alpha", "content_with_weight": "alpha distinct", "docnm_kwd": "a.pdf", "kb_id": "kb-1", "_score": 0.7},
+		{"id": "c1", "doc_id": "doc-c", "content_ltks": "alpha", "content_with_weight": "alpha paragraph", "docnm_kwd": "c.pdf", "kb_id": "kb-1", "_score": 0.6},
 	}
 }
 
@@ -114,6 +114,7 @@ func runCollapseRetrieval(t *testing.T, collapse *bool) *RetrievalResult {
 	globalQueryBuilder = NewQueryBuilder()
 	defer func() { globalQueryBuilder = oldQueryBuilder }()
 
+	newRetrievalTestDB(t, "doc-a", "doc-b", "doc-c")
 	service := NewRetrievalService(&retrievalCountEngine{rows: collapseRetrievalRows()}, &dao.DocumentDAO{})
 	top := 10
 	threshold := 0.5
@@ -134,7 +135,7 @@ func runCollapseRetrieval(t *testing.T, collapse *bool) *RetrievalResult {
 	return result
 }
 
-func chunkIDs(chunks []map[string]interface{}) []string {
+func resultChunkIDs(chunks []map[string]interface{}) []string {
 	ids := make([]string, 0, len(chunks))
 	for _, chunk := range chunks {
 		ids = append(ids, chunk["chunk_id"].(string))
@@ -145,8 +146,8 @@ func chunkIDs(chunks []map[string]interface{}) []string {
 func TestRetrievalCollapsesDuplicateChunksByDefault(t *testing.T) {
 	result := runCollapseRetrieval(t, nil)
 
-	if want := []string{"a1", "a2"}; !reflect.DeepEqual(chunkIDs(result.Chunks), want) {
-		t.Fatalf("chunk ids = %v, want %v", chunkIDs(result.Chunks), want)
+	if want := []string{"a1", "a2"}; !reflect.DeepEqual(resultChunkIDs(result.Chunks), want) {
+		t.Fatalf("chunk ids = %v, want %v", resultChunkIDs(result.Chunks), want)
 	}
 	if result.Total != 2 {
 		t.Fatalf("total = %d, want 2", result.Total)
@@ -157,7 +158,7 @@ func TestRetrievalCollapsesDuplicateChunksByDefault(t *testing.T) {
 		t.Fatalf("duplicates = %#v, want two entries", result.Chunks[0]["duplicates"])
 	}
 	first := duplicates[0]
-	if first["chunk_id"] != "b1" || first["document_name"] != "b.pdf" || first["dataset_id"] != "kb-2" || first["document_id"] != "" {
+	if first["chunk_id"] != "b1" || first["document_name"] != "b.pdf" || first["dataset_id"] != "kb-2" || first["document_id"] != "doc-b" {
 		t.Fatalf("first duplicate = %#v", first)
 	}
 	if sim, _ := first["similarity"].(float64); sim <= 0 {
@@ -182,8 +183,8 @@ func TestRetrievalCollapsesDuplicateChunksByDefault(t *testing.T) {
 func TestRetrievalCollapseDuplicatesOptOut(t *testing.T) {
 	result := runCollapseRetrieval(t, new(false))
 
-	if want := []string{"a1", "b1", "a2", "c1"}; !reflect.DeepEqual(chunkIDs(result.Chunks), want) {
-		t.Fatalf("chunk ids = %v, want %v", chunkIDs(result.Chunks), want)
+	if want := []string{"a1", "b1", "a2", "c1"}; !reflect.DeepEqual(resultChunkIDs(result.Chunks), want) {
+		t.Fatalf("chunk ids = %v, want %v", resultChunkIDs(result.Chunks), want)
 	}
 	if result.Total != 4 {
 		t.Fatalf("total = %d, want 4", result.Total)

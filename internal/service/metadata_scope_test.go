@@ -119,7 +119,7 @@ func TestApplyMetaDataScopeAutoSplitsHardAndSoft(t *testing.T) {
 		{"key":"year","value":"2024","op":"=","strength":"soft"},
 		{"key":"tag","value":"x","op":"=","strength":"soft"}]}`)
 	filter := map[string]interface{}{"method": "auto", "boost": map[string]interface{}{"method": "auto", "auto_weight": 0.05}}
-	scope := ApplyMetaDataScope(t.Context(), filter, scopeTestMetadata(), "hr reports, preferably 2024", model, nil, nil, activeChunkMeta)
+	scope := ApplyMetaDataScope(t.Context(), filter, scopeTestMetadata(), "hr reports, preferably 2024", &ChatModelRef{Model: model}, nil, nil, activeChunkMeta)
 	if driver.calls != 1 {
 		t.Fatalf("filter and boost must share one LLM call, got %d", driver.calls)
 	}
@@ -148,7 +148,7 @@ func TestApplyMetaDataScopeSemiAutoBoostKeys(t *testing.T) {
 			"semi_auto": []interface{}{map[string]interface{}{"key": "year", "op": "≥", "weight": 0.2}, "dept"},
 		},
 	}
-	scope := ApplyMetaDataScope(t.Context(), filter, scopeTestMetadata(), "it since 2023", model, nil, nil, activeChunkMeta)
+	scope := ApplyMetaDataScope(t.Context(), filter, scopeTestMetadata(), "it since 2023", &ChatModelRef{Model: model}, nil, nil, activeChunkMeta)
 	if strings.Contains(driver.prompt, `"strength"`) {
 		t.Fatal("semi_auto boost must not ask for strength")
 	}
@@ -167,7 +167,7 @@ func TestApplyMetaDataScopeSemiAutoBoostKeys(t *testing.T) {
 func TestApplyMetaDataScopeLLMFilterMatchedNothing(t *testing.T) {
 	model, _ := newMetaFilterModel(`{"logic":"and","conditions":[{"key":"tag","value":"zzz","op":"="}]}`)
 	filter := map[string]interface{}{"method": "auto"}
-	scope := ApplyMetaDataScope(t.Context(), filter, scopeTestMetadata(), "q", model, nil, nil, activeChunkMeta)
+	scope := ApplyMetaDataScope(t.Context(), filter, scopeTestMetadata(), "q", &ChatModelRef{Model: model}, nil, nil, activeChunkMeta)
 	if scope.DocIDs != nil || scope.ChunkMeta != nil {
 		t.Fatalf("an LLM filter that matches nothing means no filter: %+v", scope)
 	}

@@ -46,7 +46,7 @@ describe('useListMcpServer', () => {
   });
 
   it('requests all selected MCP metadata on the first page', async () => {
-    renderHook(() => useListMcpServer(['mcp-1', 'mcp-2', 'mcp-3']), {
+    renderHook(() => useListMcpServer(undefined, true, undefined, ['mcp-1', 'mcp-2', 'mcp-3']), {
       wrapper: Wrapper,
     });
 

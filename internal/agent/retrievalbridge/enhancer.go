@@ -56,13 +56,16 @@ func (e *Enhancer) CrossLanguages(
 }
 
 // FilterDocuments applies auto, semi-auto, or manual metadata filtering and
-// constrains the result by any document scope supplied by upstream tools.
-// When diagnostics is non-nil, the runtime outcome is recorded for reporting
-// in agent references.
+// constrains the result by any document scope supplied by upstream tools. The
+// tenant ID lets the filter's chat-model reference participate in gp- group
+// failover even when only the pre-resolved model is available. When
+// diagnostics is non-nil, the runtime outcome is recorded for reporting in
+// agent references.
 func (e *Enhancer) FilterDocuments(
 	ctx context.Context,
 	filter map[string]any,
 	query string,
+	tenantID string,
 	chatModel *modelModule.ChatModel,
 	baseDocIDs []string,
 	kbIDs []string,
@@ -80,7 +83,7 @@ func (e *Enhancer) FilterDocuments(
 		filter,
 		metadata,
 		query,
-		chatModel,
+		&service.ChatModelRef{TenantID: tenantID, Model: chatModel},
 		baseDocIDs,
 		kbIDs,
 		diagnostics,
@@ -113,8 +116,12 @@ func (e *Enhancer) ScopeDocuments(
 		return nil, nil, fmt.Errorf("metadata service is not configured")
 	}
 	kbIDs := make([]string, 0, len(kbs))
+	tenantID := ""
 	for _, kb := range kbs {
 		kbIDs = append(kbIDs, kb.ID)
+		if tenantID == "" {
+			tenantID = kb.TenantID
+		}
 	}
 	metadata, err := e.metadataSvc.GetFlattedMetaByKBs(ctx, kbIDs)
 	if err != nil {
@@ -125,7 +132,7 @@ func (e *Enhancer) ScopeDocuments(
 		filter,
 		metadata,
 		query,
-		chatModel,
+		&service.ChatModelRef{TenantID: tenantID, Model: chatModel},
 		baseDocIDs,
 		kbIDs,
 		service.ChunkMetadataConfigForKBs(kbs),
@@ -171,7 +178,7 @@ func (e *Enhancer) PushdownDocuments(
 	if ids, ok := e.metadataSvc.FilterDocIDsByMetaPushdown(ctx, kbIDs, conditions, logic); ok {
 		return service.ConstrainDocIDs(baseDocIDs, ids), nil
 	}
-	ids, err := e.FilterDocuments(ctx, filter, "", nil, baseDocIDs, kbIDs, nil)
+	ids, err := e.FilterDocuments(ctx, filter, "", "", nil, baseDocIDs, kbIDs, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -221,38 +228,6 @@ func (e *Enhancer) LabelQuestion(
 		return nil
 	}
 	return e.metadataSvc.LabelQuestion(ctx, question, kbs)
-}
-
-// EnhanceTOC adds or boosts chunks selected through the document table of
-// contents. The service enhancer mutates the supplied kbinfos map.
-func (e *Enhancer) EnhanceTOC(
-	ctx context.Context,
-	chatModel *modelModule.ChatModel,
-	tenantIDs, kbIDs []string,
-	question string,
-	topN int,
-	chunks []map[string]any,
-) ([]map[string]any, error) {
-	if e == nil {
-		return nil, fmt.Errorf("retrieval enhancer is not configured")
-	}
-	kbinfos := map[string]any{"chunks": chunks}
-	enhancer := service.NewTOCEnhancer(
-		e.docEngine,
-		chatModel,
-		tenantIDs,
-		kbIDs,
-		question,
-		topN,
-	)
-	if _, err := enhancer.Enhance(ctx, kbinfos); err != nil {
-		return nil, err
-	}
-	enhanced, ok := kbinfos["chunks"].([]map[string]any)
-	if !ok {
-		return nil, fmt.Errorf("TOC enhancer returned invalid chunks type %T", kbinfos["chunks"])
-	}
-	return enhanced, nil
 }
 
 // RetrieveByChildren aggregates child chunks under their parent chunks.

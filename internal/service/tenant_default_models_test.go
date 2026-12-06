@@ -78,15 +78,17 @@ func TestProvisionDefaultModels(t *testing.T) {
 		t.Errorf("big-chat extra = %v", extra)
 	}
 
-	var tenant entity.Tenant
-	if err := db.First(&tenant, "id = ?", user.ID).Error; err != nil {
+	// Default models live on the owner's membership row since upstream moved
+	// them off the tenant.
+	var owner entity.UserTenant
+	if err := db.First(&owner, "user_id = ? AND tenant_id = ? AND role = ?", user.ID, user.ID, "owner").Error; err != nil {
 		t.Fatal(err)
 	}
-	if tenant.LLMID != "big-chat@main@"+factory || tenant.EmbdID != "embed-1@main@"+factory ||
-		tenant.Img2TxtID != "big-chat@main@"+factory || tenant.RerankID != "rerank-1@main-rerank@"+factory {
-		t.Errorf("tenant defaults = llm %q embd %q img2txt %q rerank %q", tenant.LLMID, tenant.EmbdID, tenant.Img2TxtID, tenant.RerankID)
+	if owner.LLMID != "big-chat@main@"+factory || owner.EmbdID != "embed-1@main@"+factory ||
+		owner.Img2TxtID != "big-chat@main@"+factory || owner.RerankID != "rerank-1@main-rerank@"+factory {
+		t.Errorf("owner defaults = llm %q embd %q img2txt %q rerank %q", owner.LLMID, owner.EmbdID, owner.Img2TxtID, owner.RerankID)
 	}
-	if tenant.TenantLLMID == nil || *tenant.TenantLLMID != byName["big-chat"].ID {
-		t.Errorf("tenant_llm_id = %v, want %s", tenant.TenantLLMID, byName["big-chat"].ID)
+	if owner.TenantLLMID == nil || *owner.TenantLLMID != byName["big-chat"].ID {
+		t.Errorf("tenant_llm_id = %v, want %s", owner.TenantLLMID, byName["big-chat"].ID)
 	}
 }

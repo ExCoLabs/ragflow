@@ -36,7 +36,7 @@ export function useSendSingleMessage({
   const { send, answer, done } = useSendMessageWithSse();
 
   const {
-    scrollRef,
+    virtualizer,
     messageContainerRef,
     setDerivedMessages,
     derivedMessages,
@@ -45,8 +45,6 @@ export function useSendSingleMessage({
     removeLatestMessage,
     removeMessageById,
     removeMessagesAfterCurrentMessage,
-    scrollToBottom,
-    isAtBottom,
   } = useSelectDerivedMessages();
 
   useEffect(() => {
@@ -153,7 +151,7 @@ export function useSendSingleMessage({
   );
 
   return {
-    scrollRef,
+    virtualizer,
     messageContainerRef,
     setDerivedMessages,
     derivedMessages,
@@ -165,8 +163,6 @@ export function useSendSingleMessage({
     handlePressEnter,
     sendMessage,
     sendLoading: !done,
-    scrollToBottom,
-    isAtBottom,
   };
 }
 

@@ -100,8 +100,6 @@ protected:
 private:
     static constexpr float DENOMINATOR = 1000000;
 
-    static std::string StrQ2B(const std::string& input);
-
     // Fold Latin-1 Supplement / Latin Extended-A letters whose NFD
     // decomposition is one ASCII letter plus combining marks to that base
     // letter, preserving case (Š→S, ď→d). Letters without such a
@@ -123,10 +121,12 @@ private:
     // afterwards. Mirrors _normalize_token() in Infinity's rag_tokenizer.py.
     std::string NormalizeTerm(const std::string& lowercase_term);
 
-    // ASCII-lowercases term into lowercase_string_buffer_, growing it first:
-    // ToLower() ignores its out_limit, so a token longer than the buffer
-    // (long accented runs under the Slovak/Czech split) overflowed the heap.
+    // ASCII-lowercases term into lowercase_string_buffer_, growing it first so
+    // a long token (accented runs under the Slovak/Czech split) is not cut.
     const char* LowercaseTerm(const std::string& term);
+
+    // ToLowerUTF8 variant of LowercaseTerm for the NLTK token paths.
+    const char* LowercaseTermUTF8(const std::string& term);
 
     static void BuildPositionMapping(const std::string& original, const std::string& converted,
                                      std::vector<unsigned>& pos_mapping);
@@ -163,6 +163,9 @@ private:
 
     void EnglishNormalize(const std::vector<std::string>& tokens, std::vector<std::string>& res);
 
+    // Lemmatizes and stems a lower-case word for the current language.
+    [[nodiscard]] std::string StemWord(const std::string& word) const;
+
 public:
     [[nodiscard]] std::vector<std::pair<std::vector<std::string_view>, double>> GetBestTokensTopN(
         std::string_view chars, uint32_t n) const;
@@ -183,7 +186,7 @@ public:
 
     std::unique_ptr<Stemmer> latin_stemmer_; // Slovak/Czech; see SetLanguage()
 
-    OpenCC* opencc_{nullptr};
+    std::unique_ptr<OpenCC> opencc_;
 
     mutable std::vector<char> lowercase_string_buffer_;
 
@@ -205,8 +208,16 @@ public:
 
     static inline re2::RE2 pattern5_{"[a-zA-Z\\.-]+"};
 
+    // The second alternative is a word run. Besides ASCII it holds the accented
+    // Latin letters (Latin-1 Supplement, Latin Extended-A/B and Latin Extended
+    // Additional), so a word such as "café" or "việt" stays in one token. Same
+    // class as Infinity's analyzer.
     static inline re2::RE2 regex_split_pattern_{
-        R"#(([ ,\.<>/?;:'\[\]\\`!@#$%^&*\(\)\{\}\|_+=《》，。？、；‘’：“”【】~！￥%……（）——-]+|[a-zA-Z0-9,\.-]+))#"
+        R"#(([ ,\.<>/?;:'\[\]\\`!@#$%^&*\(\)\{\}\|_+=《》，。？、；‘’：“”【】~！￥%……（）——-]+|[a-zA-Z0-9)#"
+        R"#(\x{00C0}-\x{00D6}\x{00D8}-\x{00F6}\x{00F8}-\x{012F}\x{0131}-\x{0180}\x{0182}-\x{0185}\x{0187}-\x{0188}\x{018B}-\x{018E})#"
+        R"#(\x{0191}-\x{0192}\x{0195}\x{0198}-\x{019B}\x{019E}\x{01A0}-\x{01A5}\x{01A7}-\x{01A8}\x{01AA}-\x{01AD}\x{01AF}-\x{01B0}\x{01B3}-\x{01B6})#"
+        R"#(\x{01B8}-\x{0239}\x{023B}-\x{023D}\x{023F}-\x{0243}\x{0246}-\x{024F}\x{1E00}-\x{1EFF}\x{212A}-\x{212B}\x{2C7E}-\x{2C7F}\x{A7DC})#"
+        R"#(,\.-]+))#"
     };
 
     // The letter run alternative above keeps a word whole, so it cuts an

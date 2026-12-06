@@ -47,10 +47,11 @@ func TestRetrievalAppliesChunkMetaBoost(t *testing.T) {
 
 	rows := []map[string]interface{}{
 		// Distinct texts, so duplicate collapsing keeps both.
-		{"id": "old", "content_ltks": "alpha", "content_with_weight": "alpha (2020)", "_score": 0.9, "meta_date_dt": "2020-01-01"},
-		{"id": "new", "content_ltks": "alpha", "content_with_weight": "alpha (2024)", "_score": 0.8, "meta_date_dt": "2024-01-01"},
+		{"id": "old", "doc_id": "doc-1", "content_ltks": "alpha", "content_with_weight": "alpha (2020)", "_score": 0.9, "meta_date_dt": "2020-01-01"},
+		{"id": "new", "doc_id": "doc-1", "content_ltks": "alpha", "content_with_weight": "alpha (2024)", "_score": 0.8, "meta_date_dt": "2024-01-01"},
 	}
 	eng := &chunkMetaRecordingEngine{retrievalCountEngine: retrievalCountEngine{rows: rows}}
+	newRetrievalTestDB(t, "doc-1")
 	svc := NewRetrievalService(eng, &dao.DocumentDAO{})
 	threshold, vectorWeight, aggs := 0.0, 1.0, false
 	scope := &common.ChunkMetaScope{
@@ -94,10 +95,11 @@ func TestRetrievalCollapsesDuplicatesAfterChunkMetaBoost(t *testing.T) {
 	defer func() { globalQueryBuilder = oldQueryBuilder }()
 
 	rows := []map[string]interface{}{
-		{"id": "old", "content_ltks": "alpha", "content_with_weight": "alpha", "_score": 0.9, "meta_date_dt": "2020-01-01"},
-		{"id": "new", "content_ltks": "alpha", "content_with_weight": "alpha", "_score": 0.8, "meta_date_dt": "2024-01-01"},
+		{"id": "old", "doc_id": "doc-1", "content_ltks": "alpha", "content_with_weight": "alpha", "_score": 0.9, "meta_date_dt": "2020-01-01"},
+		{"id": "new", "doc_id": "doc-1", "content_ltks": "alpha", "content_with_weight": "alpha", "_score": 0.8, "meta_date_dt": "2024-01-01"},
 	}
 	eng := &chunkMetaRecordingEngine{retrievalCountEngine: retrievalCountEngine{rows: rows}}
+	newRetrievalTestDB(t, "doc-1")
 	svc := NewRetrievalService(eng, &dao.DocumentDAO{})
 	threshold, vectorWeight, aggs := 0.0, 1.0, false
 	result, err := svc.Retrieval(t.Context(), &RetrievalRequest{

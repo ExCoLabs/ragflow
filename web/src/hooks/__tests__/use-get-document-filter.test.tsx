@@ -14,14 +14,21 @@
  *  limitations under the License.
  */
 
-import { documentFilter } from '@/services/knowledge-service';
+import {
+  documentFilter,
+  documentStatusCounts,
+} from '@/services/knowledge-service';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router';
-import { useGetDocumentFilter } from '../use-document-request';
+import {
+  useFetchDocumentStatusCounts,
+  useGetDocumentFilter,
+} from '../use-document-request';
 
 jest.mock('@/services/knowledge-service', () => ({
   documentFilter: jest.fn(),
+  documentStatusCounts: jest.fn(),
 }));
 
 // src/routes.tsx builds a browser router at module scope, which jsdom cannot
@@ -31,6 +38,7 @@ jest.mock('@/routes', () => ({
 }));
 
 const mockDocumentFilter = jest.mocked(documentFilter);
+const mockDocumentStatusCounts = jest.mocked(documentStatusCounts);
 
 const createTestQueryClient = () =>
   new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -71,6 +79,20 @@ describe('useGetDocumentFilter', () => {
     mockDocumentFilter.mockResolvedValue({
       data: { code: 0, data: { filter: { suffix: { pdf: 1 } } } },
     } as never);
+  });
+
+  it('loads the status counts without the filter popover or its facets', async () => {
+    mockDocumentStatusCounts.mockResolvedValue({
+      data: { code: 0, data: { filter: { ingestion_status: { RUNNING: 2 } } } },
+    } as never);
+
+    const { result } = renderHook(() => useFetchDocumentStatusCounts(), {
+      wrapper,
+    });
+
+    await waitFor(() => expect(result.current).toEqual({ RUNNING: 2 }));
+    expect(mockDocumentStatusCounts).toHaveBeenCalledWith('dataset-id');
+    expect(mockDocumentFilter).not.toHaveBeenCalled();
   });
 
   it('leaves the facet counts unfetched until the filter popover opens', async () => {

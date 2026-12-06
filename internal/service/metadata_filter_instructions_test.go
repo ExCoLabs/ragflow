@@ -71,7 +71,7 @@ func TestInstructionsReachTheLLMCall(t *testing.T) {
 		if !cfg {
 			chunkMeta = nil
 		}
-		ApplyMetaDataScope(t.Context(), filter, scopeTestMetadata(), "hr reports", model, nil, nil, chunkMeta)
+		ApplyMetaDataScope(t.Context(), filter, scopeTestMetadata(), "hr reports", &ChatModelRef{Model: model}, nil, nil, chunkMeta)
 		if driver.calls != 1 || !strings.Contains(driver.prompt, "HR means human_resources") {
 			t.Fatalf("%s: the instructions must reach the prompt (calls=%d)", name, driver.calls)
 		}
