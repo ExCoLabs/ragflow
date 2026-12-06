@@ -215,3 +215,32 @@ func TestMetadataPushdownReadsBeyondResultWindow(t *testing.T) {
 		})
 	}
 }
+
+// Zero hits is a definitive empty match; nil would make callers treat the
+// filter as unresolvable and fail the whole retrieval.
+func TestMetadataPushdownZeroHitsIsEmptyNotNil(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&entity.Knowledgebase{}); err != nil {
+		t.Fatal(err)
+	}
+	status := string(entity.StatusValid)
+	if err := db.Create(&entity.Knowledgebase{ID: "kb-a", TenantID: "a", Status: &status}).Error; err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Elastic-Product", "Elasticsearch")
+		if r.Method == http.MethodHead {
+			return
+		}
+		fmt.Fprint(w, `{"hits":{"total":{"value":0,"relation":"eq"},"hits":[]}}`)
+	}))
+	defer srv.Close()
+	conditions := []map[string]interface{}{{"key": "phase", "op": "=", "value": "zzz"}}
+	got := newTestEngine(t, srv.URL).FilterDocIdsByMetaPushdown(t.Context(), db, []string{"kb-a"}, conditions, "and")
+	if got == nil || len(got) != 0 {
+		t.Fatalf("zero hits = %#v, want empty non-nil slice", got)
+	}
+}

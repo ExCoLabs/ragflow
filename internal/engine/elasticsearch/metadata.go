@@ -877,6 +877,10 @@ func (e *Engine) FilterDocIdsByMetaPushdown(ctx context.Context, sqlDB *gorm.DB,
 		return nil
 	}
 
+	if docIDs == nil {
+		// nil means "push-down not viable"; zero hits is a definitive empty match.
+		return []string{}
+	}
 	return docIDs
 }
 
