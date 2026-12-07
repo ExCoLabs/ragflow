@@ -124,3 +124,28 @@ func TestAddToolCallMemory_LLMFailure(t *testing.T) {
 		t.Errorf("expected no memory entry on summary failure, got %d", len(state.SnapshotMemory()))
 	}
 }
+
+func TestAgentInvokeSkipsToolCallMemoryWhenDisabled(t *testing.T) {
+	t.Setenv(toolCallMemoryEnv, "0")
+	stub := &stubInvoker{resp: &ChatInvokeResponse{Content: "summary", Model: "echo"}}
+	withStubInvoker(t, stub)
+	withAgentRunner(t, func(_ context.Context, _ AgentParam) (*schema.Message, error) {
+		return &schema.Message{
+			Role:    schema.Assistant,
+			Content: "answer from tools",
+			ToolCalls: []schema.ToolCall{{
+				ID: "1", Type: "function",
+				Function: schema.FunctionCall{Name: "search", Arguments: `{"q":"x"}`},
+			}},
+		}, nil
+	})
+
+	state := runtime.NewCanvasState("rid", "tid")
+	c := NewAgentComponent(AgentParam{ModelID: "echo", MaxRounds: 1})
+	if _, err := c.Invoke(runtime.WithState(t.Context(), state), nil, map[string]any{"user_prompt": "do it"}); err != nil {
+		t.Fatalf("Invoke: %v", err)
+	}
+	if stub.calls != 0 || len(state.SnapshotMemory()) != 0 {
+		t.Fatalf("summarizer ran: %d calls, %d memory entries", stub.calls, len(state.SnapshotMemory()))
+	}
+}
