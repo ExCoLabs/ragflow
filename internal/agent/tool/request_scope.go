@@ -33,23 +33,47 @@ type scopeArgError struct{ msg string }
 
 func (e *scopeArgError) Error() string { return e.msg }
 
-func authorizeRetrievalDatasets(ctx context.Context, db *gorm.DB, datasetIDs []string) error {
-	userID := ""
-	if state, err := runtime.GetStateFromContext(ctx); err == nil && state != nil {
-		userID, _ = state.Sys["user_id"].(string)
+func authorizeRetrievalDatasets(ctx context.Context, db *gorm.DB, datasetIDs []string) (context.Context, error) {
+	// Dataset authorization must use the caller identity established by the
+	// agent run, not req.UserID, which is a configurable per-user memory filter.
+	userID := permission.UserIDFromContext(ctx)
+	if state, stateErr := runtime.GetStateFromContext(ctx); stateErr == nil && state != nil {
+		runtimeUserID, _ := state.GetSysString("user_id")
+		if runtimeUserID = strings.TrimSpace(runtimeUserID); runtimeUserID != "" {
+			if userID != "" && userID != runtimeUserID {
+				return ctx, permission.ErrIdentityMismatch
+			}
+			userID = runtimeUserID
+		}
+	}
+	userID = strings.TrimSpace(userID)
+	if userID == "" {
+		return ctx, permission.ErrUnauthenticated
+	}
+	tenantID := canvasTenantID(ctx)
+	contextTenantID := permission.TenantIDFromContext(ctx)
+	if contextTenantID != "" && tenantID != "" && contextTenantID != tenantID {
+		return ctx, permission.ErrIdentityMismatch
+	}
+	if permission.UserIDFromContext(ctx) == "" || contextTenantID == "" {
+		if contextTenantID == "" {
+			contextTenantID = tenantID
+		}
+		ctx = permission.WithIdentity(ctx, userID, contextTenantID)
 	}
 	if err := CheckCanvasDependencies(ctx, db, permission.ResourceKindDataset, datasetIDs); err != nil {
 		_, permissionErr := permissionresponse.Normalize(err)
-		return permissionErr
+		return ctx, permissionErr
 	}
-	checker := permission.NewDatabaseChecker(db)
-	for _, id := range datasetIDs {
-		if err := checker.CheckResource(ctx, permission.Subject{UserID: strings.TrimSpace(userID)}, permission.ResourceRef{Kind: permission.ResourceKindDataset, ID: id}, permission.OperationUse); err != nil {
-			_, permissionErr := permissionresponse.Normalize(err)
-			return permissionErr
-		}
+	refs := make([]permission.ResourceRef, 0, len(datasetIDs))
+	for _, datasetID := range datasetIDs {
+		refs = append(refs, permission.ResourceRef{Kind: permission.ResourceKindDataset, ID: datasetID})
 	}
-	return nil
+	if err := permission.CheckResources(ctx, permission.NewDatabaseChecker(db), refs, permission.OperationUse); err != nil {
+		_, permissionErr := permissionresponse.Normalize(err)
+		return ctx, permissionErr
+	}
+	return ctx, nil
 }
 
 func (a *NLPRetrievalAdapter) checkDocumentScope(ctx context.Context, db *gorm.DB, documentID, datasetID string) (scopedDocument, error) {
@@ -61,7 +85,7 @@ func (a *NLPRetrievalAdapter) checkDocumentScope(ctx context.Context, db *gorm.D
 	if err != nil || doc == nil || doc.Status == nil || *doc.Status != string(entity.StatusValid) {
 		return scopedDocument{}, &scopeArgError{"this document_id is unavailable; retry with document_id from the retrieval result"}
 	}
-	if err := authorizeRetrievalDatasets(ctx, db, []string{doc.KbID}); err != nil {
+	if _, err := authorizeRetrievalDatasets(ctx, db, []string{doc.KbID}); err != nil {
 		return scopedDocument{}, err
 	}
 	applies, err := scope.AppliesTo([]string{doc.KbID})

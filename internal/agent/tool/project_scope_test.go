@@ -75,7 +75,7 @@ type projectPipelineEnhancer struct {
 	mutateBase                 bool
 }
 
-func (e *projectPipelineEnhancer) FilterDocuments(_ context.Context, filter map[string]any, _ string, model *modelModule.ChatModel, base, kbs []string, _ *common.MetadataFilterDiagnostic) ([]string, error) {
+func (e *projectPipelineEnhancer) FilterDocuments(_ context.Context, filter map[string]any, _ string, _ string, model *modelModule.ChatModel, base, kbs []string, _ *common.MetadataFilterDiagnostic) ([]string, error) {
 	if filter["method"] != "manual" || model != nil {
 		return nil, errors.New("hard scope must not use LLM")
 	}
@@ -153,11 +153,17 @@ func testCanonicalScopePipeline(t *testing.T, requestScoped bool) {
 			previousDB := dao.DB
 			dao.DB = db
 			t.Cleanup(func() { dao.DB = previousDB })
-			if err = db.Create(&entity.Document{ID: "bystricka-doc", ParserConfig: entity.JSONMap{}}).Error; err != nil {
+			// Every scoped document must exist and be readable: retrieval now drops
+			// document ids the caller cannot read before they reach the engine.
+			docs := make([]entity.Document, 0, len(ids))
+			for _, id := range ids {
+				docs = append(docs, entity.Document{ID: id, KbID: "kb-project", UserID: "owner", ParserConfig: entity.JSONMap{}})
+			}
+			if err = db.CreateInBatches(docs, 500).Error; err != nil {
 				t.Fatal(err)
 			}
 			valid := string(entity.StatusValid)
-			kb := &entity.Knowledgebase{ID: "kb-project", TenantID: "tenant", CreatedBy: "owner", Permission: string(entity.TenantPermissionMe), Status: &valid}
+			kb := &entity.Knowledgebase{ID: "kb-project", TenantID: "tenant", UserID: "owner", CreatedBy: "owner", Permission: string(entity.TenantPermissionMe), Status: &valid}
 			if err = db.Create(kb).Error; err != nil {
 				t.Fatal(err)
 			}
@@ -167,7 +173,7 @@ func testCanonicalScopePipeline(t *testing.T, requestScoped bool) {
 			docEngine := &projectPipelineEngine{rows: []map[string]any{{"id": "witness", "doc_id": "bystricka-doc", "kb_id": kb.ID, "content_ltks": "alpha ventilation", "content_with_weight": "alpha ventilation without opening windows", "_score": 0.9}}, err: tc.searchErr}
 			enhancer := &projectPipelineEnhancer{canonical: tc.canonical, generated: tc.generated, canonicalErr: tc.canonicalErr, generatedErr: tc.generatedErr, tocErr: tc.tocErr, mutateBase: tc.mutateBase}
 			adapter := &NLPRetrievalAdapter{svc: nlp.NewRetrievalService(docEngine, &dao.DocumentDAO{}), kbDAO: fakeKnowledgebaseLookup{kbs: []*entity.Knowledgebase{kb}}, enhancer: enhancer, modelConstructors: RetrievalModelConstructors{
-				Embedding: func(context.Context, string, string) (*modelModule.EmbeddingModel, error) { return nil, nil },
+				Embedding: func(context.Context, *entity.Knowledgebase) (*modelModule.EmbeddingModel, error) { return nil, nil },
 				Chat:      func(context.Context, string, string) (*modelModule.ChatModel, error) { return nil, nil },
 			}}
 			state := runtime.NewCanvasState("run", "task")
@@ -184,7 +190,7 @@ func testCanonicalScopePipeline(t *testing.T, requestScoped bool) {
 				ctx = runtime.WithRequestScope(ctx, scope)
 				projectID = ""
 			}
-			got, err := adapter.Search(ctx, db, RetrievalRequest{Query: "alpha ventilation", ProjectID: projectID, DatasetIDs: []string{kb.ID}, DocScope: tc.base, MetaDataFilter: projectFilterDefaults(), KeywordsSimilarityWeight: &weight, SimilarityThreshold: &threshold, TOCEnhance: true, Diagnostics: diag})
+			got, err := adapter.Search(ctx, db, RetrievalRequest{Query: "alpha ventilation", ProjectID: projectID, DatasetIDs: []string{kb.ID}, DocScope: tc.base, MetaDataFilter: projectFilterDefaults(), KeywordsSimilarityWeight: &weight, SimilarityThreshold: &threshold, Diagnostics: diag})
 			if (err != nil) != tc.wantErr {
 				t.Fatalf("error=%v", err)
 			}
@@ -238,7 +244,7 @@ func TestCandidatePoolWideningAndTruncation(t *testing.T) {
 	dao.DB = db
 	t.Cleanup(func() { dao.DB = previousDB })
 	valid := string(entity.StatusValid)
-	kb := &entity.Knowledgebase{ID: "kb-pool", TenantID: "tenant", CreatedBy: "owner", Permission: string(entity.TenantPermissionMe), Status: &valid}
+	kb := &entity.Knowledgebase{ID: "kb-pool", TenantID: "tenant", UserID: "owner", CreatedBy: "owner", Permission: string(entity.TenantPermissionMe), Status: &valid}
 	if err = db.Create(kb).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -246,7 +252,7 @@ func TestCandidatePoolWideningAndTruncation(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, d := range []string{"doc-old", "doc-keep", "doc-new"} {
-		if err = db.Create(&entity.Document{ID: d, ParserConfig: entity.JSONMap{}}).Error; err != nil {
+		if err = db.Create(&entity.Document{ID: d, KbID: kb.ID, UserID: "owner", ParserConfig: entity.JSONMap{}}).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -259,21 +265,18 @@ func TestCandidatePoolWideningAndTruncation(t *testing.T) {
 	docEngine := &projectPipelineEngine{rows: rows}
 	enhancer := &projectPipelineEnhancer{}
 	adapter := &NLPRetrievalAdapter{svc: nlp.NewRetrievalService(docEngine, &dao.DocumentDAO{}), kbDAO: fakeKnowledgebaseLookup{kbs: []*entity.Knowledgebase{kb}}, enhancer: enhancer, modelConstructors: RetrievalModelConstructors{
-		Embedding: func(context.Context, string, string) (*modelModule.EmbeddingModel, error) { return nil, nil },
+		Embedding: func(context.Context, *entity.Knowledgebase) (*modelModule.EmbeddingModel, error) { return nil, nil },
 		Chat:      func(context.Context, string, string) (*modelModule.ChatModel, error) { return nil, nil },
 	}}
 	state := runtime.NewCanvasState("run", "task")
 	state.Sys["user_id"] = "owner"
 	weight, threshold := 1.0, 0.0
-	got, err := adapter.Search(runtime.WithState(t.Context(), state), db, RetrievalRequest{Query: "brief", TopN: 2, RerankCandidatesCount: 4, DatasetIDs: []string{kb.ID}, KeywordsSimilarityWeight: &weight, SimilarityThreshold: &threshold, TOCEnhance: true})
+	got, err := adapter.Search(runtime.WithState(t.Context(), state), db, RetrievalRequest{Query: "brief", TopN: 2, RerankCandidatesCount: 4, DatasetIDs: []string{kb.ID}, KeywordsSimilarityWeight: &weight, SimilarityThreshold: &threshold})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(docEngine.requests) != 1 {
 		t.Fatalf("search calls=%d", len(docEngine.requests))
-	}
-	if enhancer.tocInput != 2 {
-		t.Fatalf("TOC input=%d want 2", enhancer.tocInput)
 	}
 	docs := map[string]bool{}
 	for _, c := range got {
@@ -398,7 +401,7 @@ type projectScopeEnhancer struct {
 	base   []string
 }
 
-func (e *projectScopeEnhancer) FilterDocuments(_ context.Context, filter map[string]any, _ string, model *modelModule.ChatModel, base, kbs []string, _ *common.MetadataFilterDiagnostic) ([]string, error) {
+func (e *projectScopeEnhancer) FilterDocuments(_ context.Context, filter map[string]any, _ string, _ string, model *modelModule.ChatModel, base, kbs []string, _ *common.MetadataFilterDiagnostic) ([]string, error) {
 	if model != nil {
 		return nil, errors.New("hard scope must not generate a filter")
 	}

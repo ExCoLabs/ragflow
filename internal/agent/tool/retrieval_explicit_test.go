@@ -433,7 +433,7 @@ func matchExplicitDocs(filter map[string]any) []string {
 	return ids
 }
 
-func (e *explicitEnhancer) FilterDocuments(_ context.Context, filter map[string]any, _ string, _ *modelModule.ChatModel, _, _ []string, _ *common.MetadataFilterDiagnostic) ([]string, error) {
+func (e *explicitEnhancer) FilterDocuments(_ context.Context, filter map[string]any, _ string, _ string, _ *modelModule.ChatModel, _, _ []string, _ *common.MetadataFilterDiagnostic) ([]string, error) {
 	e.slow = append(e.slow, filter)
 	return matchExplicitDocs(filter), nil
 }
@@ -510,7 +510,7 @@ func newExplicitPipeline(t *testing.T, scopeJSON string) (*explicitEnhancer, *pr
 	dao.DB = db
 	t.Cleanup(func() { dao.DB = previousDB })
 	valid := string(entity.StatusValid)
-	kb := &entity.Knowledgebase{ID: "kb-project", TenantID: "tenant", CreatedBy: "owner", Permission: string(entity.TenantPermissionMe), Status: &valid}
+	kb := &entity.Knowledgebase{ID: "kb-project", TenantID: "tenant", UserID: "owner", CreatedBy: "owner", Permission: string(entity.TenantPermissionMe), Status: &valid}
 	if err = db.Create(kb).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -519,7 +519,7 @@ func newExplicitPipeline(t *testing.T, scopeJSON string) (*explicitEnhancer, *pr
 	}
 	var rows []map[string]any
 	for _, id := range []string{"doc-a", "doc-b", "doc-c"} {
-		if err = db.Create(&entity.Document{ID: id, KbID: kb.ID, ParserConfig: entity.JSONMap{}}).Error; err != nil {
+		if err = db.Create(&entity.Document{ID: id, KbID: kb.ID, UserID: "owner", CreatedBy: "owner", ParserConfig: entity.JSONMap{}}).Error; err != nil {
 			t.Fatal(err)
 		}
 		rows = append(rows, map[string]any{"id": "chunk-" + id, "doc_id": id, "docnm_kwd": id + ".pdf", "kb_id": kb.ID, "content_ltks": "acoustic", "content_with_weight": "acoustic " + id, "_score": 0.9})
@@ -527,7 +527,7 @@ func newExplicitPipeline(t *testing.T, scopeJSON string) (*explicitEnhancer, *pr
 	docEngine := &projectPipelineEngine{rows: rows}
 	enhancer := &explicitEnhancer{}
 	adapter := &NLPRetrievalAdapter{svc: nlp.NewRetrievalService(docEngine, &dao.DocumentDAO{}), kbDAO: fakeKnowledgebaseLookup{kbs: []*entity.Knowledgebase{kb}}, enhancer: enhancer, modelConstructors: RetrievalModelConstructors{
-		Embedding: func(context.Context, string, string) (*modelModule.EmbeddingModel, error) { return nil, nil },
+		Embedding: func(context.Context, *entity.Knowledgebase) (*modelModule.EmbeddingModel, error) { return nil, nil },
 		Chat: func(context.Context, string, string) (*modelModule.ChatModel, error) {
 			t.Error("a chat model was resolved: explicit filters must not need an LLM")
 			return nil, nil

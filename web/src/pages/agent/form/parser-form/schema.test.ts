@@ -47,6 +47,36 @@ describe('parser FormSchema', () => {
     },
   );
 
+  it('retains and validates Unlimited-OCR-2 setup options', () => {
+    const valid = FormSchema.parse({
+      setups: [
+        {
+          fileFormat: FileType.PDF,
+          unlimited_ocr_crop_mode: 'gundam',
+          unlimited_ocr_no_repeat_ngram_size: 35,
+          unlimited_ocr_page_guard: true,
+        },
+      ],
+    });
+    expect(valid.setups[0]).toMatchObject({
+      unlimited_ocr_crop_mode: 'gundam',
+      unlimited_ocr_no_repeat_ngram_size: 35,
+      unlimited_ocr_page_guard: true,
+    });
+
+    for (const invalidNgram of [-1, 0, 1.5, '35']) {
+      const result = FormSchema.safeParse({
+        setups: [
+          {
+            fileFormat: FileType.PDF,
+            unlimited_ocr_no_repeat_ngram_size: invalidNgram,
+          },
+        ],
+      });
+      expect(result.success).toBe(false);
+    }
+  });
+
   it('keeps the explicit image OCR model through schema save/readback', () => {
     const values = {
       setups: [
@@ -74,10 +104,7 @@ describe('parser FormSchema', () => {
 
   it('accepts video and audio setups without a model', () => {
     const result = FormSchema.safeParse({
-      setups: [
-        { fileFormat: FileType.Video, output_format: 'text' },
-        { fileFormat: FileType.Audio, output_format: 'text' },
-      ],
+      setups: [{ fileFormat: FileType.Video }, { fileFormat: FileType.Audio }],
     });
     expect(result.success).toBe(true);
   });
@@ -89,7 +116,7 @@ describe('parser FormSchema', () => {
 
   it('still requires fields for email', () => {
     const result = FormSchema.safeParse({
-      setups: [{ fileFormat: FileType.Email, output_format: 'text' }],
+      setups: [{ fileFormat: FileType.Email }],
     });
     expect(result.success).toBe(false);
 
@@ -97,7 +124,6 @@ describe('parser FormSchema', () => {
       setups: [
         {
           fileFormat: FileType.Email,
-          output_format: 'text',
           fields: Object.values(ParserFields),
         },
       ],

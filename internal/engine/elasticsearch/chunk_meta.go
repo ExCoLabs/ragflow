@@ -86,7 +86,7 @@ func chunkMetaRange(key, op string, value interface{}, boost float64) map[string
 		return b
 	}
 	switch v := coerced.(type) {
-	case float64:
+	case int64, float64:
 		clauses := []interface{}{
 			map[string]interface{}{"range": map[string]interface{}{common.ChunkMetaIntField(key): bound(v)}},
 			map[string]interface{}{"range": map[string]interface{}{common.ChunkMetaFltField(key): bound(v)}},

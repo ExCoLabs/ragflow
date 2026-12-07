@@ -23,18 +23,39 @@ export const enum DocumentApiAction {
   SaveDocumentName = 'saveDocumentName',
   SetDocumentParser = 'setDocumentParser',
   FetchDocumentFilter = 'fetchDocumentFilter',
+  FetchDocumentStatusCounts = 'fetchDocumentStatusCounts',
   CreateDocument = 'createDocument',
   FetchDocumentThumbnails = 'fetchDocumentThumbnails',
   ParseDocument = 'parseDocument',
+  StopAllDocuments = 'stopAllDocuments',
 }
 
 export const DocumentKeys = {
   all: () => [DocumentApiAction.FetchDocumentList] as const,
-  list: (searchString: string, pagination: unknown, filter: unknown) =>
-    [...DocumentKeys.all(), searchString, pagination, filter] as const,
+  // The dataset id scopes the list: without it two datasets with the same
+  // search/pagination/filter share one cache entry, and entering dataset B
+  // briefly renders dataset A's documents (firing their per-row requests).
+  list: (
+    knowledgeId: string | undefined,
+    searchString: string,
+    pagination: unknown,
+    filter: unknown,
+  ) =>
+    [
+      ...DocumentKeys.all(),
+      knowledgeId,
+      searchString,
+      pagination,
+      filter,
+    ] as const,
   allFilters: () => [DocumentApiAction.FetchDocumentFilter] as const,
   filter: (searchString: string, datasetId?: string) =>
     [...DocumentKeys.allFilters(), searchString, datasetId] as const,
+  // Per-status counts for the whole dataset, kept apart from the filter's key
+  // so refreshing them never refetches the filter's facets.
+  allStatusCounts: () => [DocumentApiAction.FetchDocumentStatusCounts] as const,
+  statusCounts: (datasetId?: string) =>
+    [...DocumentKeys.allStatusCounts(), datasetId] as const,
   thumbnails: (ids: string[]) =>
     [DocumentApiAction.FetchDocumentThumbnails, ids] as const,
   byIds: (ids: string[]) =>

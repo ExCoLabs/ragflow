@@ -1,16 +1,15 @@
 import { NextMessageInput } from '@/components/message-input/next';
+import { useChatSessionAccess } from '@/ee/pages/next-chats/chat-session-access';
 import MessageItem from '@/components/message-item';
 import PdfSheet from '@/components/pdf-drawer';
 import { useClickDrawer } from '@/components/pdf-drawer/hooks';
-import { MessageType } from '@/constants/chat';
+import { SettingsFormContainer } from '@/components/settings-form-container';
+import { VirtualMessageList } from '@/components/virtual-message-list';
+import { ChatSessionSource, MessageType } from '@/constants/chat';
 import { useFetchChat, useGetChatSearchParams } from '@/hooks/use-chat-request';
 import { useFetchUserInfo } from '@/hooks/use-user-setting-request';
 import { IClientConversation } from '@/interfaces/database/chat';
-import { buildMessageUuidWithRole } from '@/utils/chat';
-import { Button } from '@/components/ui/button';
-import { ArrowDown } from 'lucide-react';
-import { useCallback, useEffect } from 'react';
-import { useTranslation } from 'react-i18next';
+import { useEffect } from 'react';
 import {
   useGetSendButtonDisabled,
   useSendButtonDisabled,
@@ -26,13 +25,10 @@ interface IProps {
 }
 
 export function SingleChatBox({ conversation }: IProps) {
-  const { t } = useTranslation();
   const {
     value,
-    scrollRef,
+    virtualizer,
     messageContainerRef,
-    scrollToBottom,
-    isAtBottom,
     sendLoading,
     messages,
     isUploading,
@@ -45,26 +41,28 @@ export function SingleChatBox({ conversation }: IProps) {
     hydrateFromServer,
     stopOutputMessage,
   } = useSendMessage();
-
-  const handleScrollToBottom = useCallback(() => {
-    scrollToBottom();
-  }, [scrollToBottom]);
   const { data: userInfo } = useFetchUserInfo();
   const { data: currentDialog } = useFetchChat();
+  const { conversationId, isNew } = useGetChatSearchParams();
+  const sessionAccess = useChatSessionAccess(
+    currentDialog,
+    userInfo.id,
+    conversation.user_id,
+    !conversationId || isNew === 'true' || conversation.is_new,
+  );
   const { createConversationBeforeUploadDocument } =
     useCreateConversationBeforeUploadDocument();
-  const { conversationId } = useGetChatSearchParams();
   const disabled = useGetSendButtonDisabled();
   const sendDisabled = useSendButtonDisabled(value);
+  const isReadOnlyConversation =
+    conversation.source === ChatSessionSource.EmbedWeb ||
+    conversation.source === ChatSessionSource.ChatChannel;
   const { visible, hideModal, documentId, selectedChunk, clickDocumentButton } =
     useClickDrawer();
 
   const showInternet = useShowInternet();
 
-  const messageReferences = useMessageReferences(
-    messages,
-    conversation.reference,
-  );
+  const messageReferences = useMessageReferences(messages);
 
   useEffect(() => {
     // Skip when the conversation prop is stale — its id doesn't match the
@@ -90,53 +88,58 @@ export function SingleChatBox({ conversation }: IProps) {
   ]);
 
   return (
-    <section className="flex flex-col h-full gap-4">
+    <SettingsFormContainer className="flex h-full flex-col gap-4">
       <div
         ref={messageContainerRef}
-        className="relative p-5 flex-1 overflow-auto min-h-0 scrollbar-auto"
+        className="p-5 flex-1 overflow-auto min-h-0 scrollbar-auto"
       >
-        <div className="w-full pr-5">
-          {messages?.map((message, i) => (
+        <VirtualMessageList
+          className="w-full pr-5"
+          items={messages ?? []}
+          virtualizer={virtualizer}
+          renderItem={(message, i) => (
             <MessageItem
               loading={
                 message.role === MessageType.Assistant &&
                 sendLoading &&
-                messages.length - 1 === i
+                (messages?.length ?? 0) - 1 === i
               }
-              key={buildMessageUuidWithRole(message)}
-              item={message}
               nickname={userInfo.nickname}
               avatar={userInfo.avatar}
               avatarDialog={currentDialog.icon}
+              item={message}
               reference={messageReferences.get(message) ?? EmptyReference}
               clickDocumentButton={clickDocumentButton}
               index={i}
-              isLast={i === messages.length - 1}
-              removeMessageById={removeMessageById}
+              isLast={(messages?.length ?? 0) - 1 === i}
+              removeMessageById={
+                isReadOnlyConversation || !sessionAccess.canDeleteMessages
+                  ? undefined
+                  : removeMessageById
+              }
+              showLikeButton={
+                !isReadOnlyConversation && sessionAccess.canFeedback
+              }
               deleteDisabled={message.awaitingServerId}
-              regenerateMessage={regenerateMessage}
+              regenerateMessage={
+                isReadOnlyConversation || !sessionAccess.canSend
+                  ? undefined
+                  : regenerateMessage
+              }
               sendLoading={sendLoading}
             />
-          ))}
-        </div>
-        <div ref={scrollRef} />
-        {!isAtBottom && (
-          <Button
-            variant="secondary"
-            size="sm"
-            className="absolute bottom-4 right-4 z-10 gap-1 shadow-md"
-            onClick={handleScrollToBottom}
-          >
-            <ArrowDown className="h-4 w-4" />
-            {t('chat.scrollToBottom')}
-          </Button>
-        )}
+          )}
+        />
       </div>
 
       <div className="p-5 pt-0">
         <NextMessageInput
-          disabled={disabled}
-          sendDisabled={sendDisabled}
+          disabled={
+            disabled || isReadOnlyConversation || !sessionAccess.canSend
+          }
+          sendDisabled={
+            sendDisabled || isReadOnlyConversation || !sessionAccess.canSend
+          }
           sendLoading={sendLoading}
           value={value}
           resize="vertical"
@@ -162,6 +165,6 @@ export function SingleChatBox({ conversation }: IProps) {
           ></PdfSheet>
         )}
       </div>
-    </section>
+    </SettingsFormContainer>
   );
 }

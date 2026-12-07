@@ -1,5 +1,4 @@
 import { render } from '@testing-library/react';
-import React from 'react';
 
 import MarkdownContent from '..';
 
@@ -12,6 +11,10 @@ jest.mock('@/hooks/use-document-request', () => ({
     setDocumentIds: jest.fn(),
     data: {},
   }),
+}));
+
+jest.mock('@/hooks/use-system-request', () => ({
+  useSystemConfig: () => ({ config: undefined, loading: false }),
 }));
 
 jest.mock('@/hooks/use-loading-pause', () => ({

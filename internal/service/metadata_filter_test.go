@@ -724,5 +724,5 @@ func newCapturingFilterModelWithContext(t *testing.T, contextLength int) (*model
 	t.Helper()
 	driver := &capturingFilterDriver{DummyModel: modelModule.NewDummyModel(nil, modelModule.URLSuffix{})}
 	name := "fake-model"
-	return modelModule.NewChatModelWithInfo(driver, &name, &modelModule.APIConfig{}, &modelModule.ModelInfo{ContextLength: contextLength}), driver
+	return modelModule.NewChatModelWithInfo(driver, &name, &modelModule.APIConfig{}, &modelModule.ModelInfo{ContextLength: contextLength}, ""), driver
 }

@@ -24,9 +24,9 @@ import (
 	"ragflow/internal/engine/types"
 )
 
-// metaFacetIDBatch caps how many document ids one search scopes to, staying
-// within index.max_terms_count.
-const metaFacetIDBatch = 65536
+// metaFacetIDBatch caps how many document ids one search scopes to: an ids
+// query is limited by index.max_result_window (10000), not max_terms_count.
+const metaFacetIDBatch = 10000
 
 // metaFacetSkipKeys are the meta_fields keys the file list never shows.
 var metaFacetSkipKeys = []string{"id", "kb_id"}

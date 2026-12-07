@@ -60,12 +60,15 @@ function collectAllDatasetIds(nodes: RAGFlowNodeType[]): string[] {
 /**
  * Real-time canvas issues for the checklist panel, debounced so dragging a
  * node does not recompute every frame. The checklist only reports issues to
- * the user; it does not gate any entry points.
+ * the user. Run checks blocking rules synchronously, without this debounce.
  */
 export function useCanvasChecklist({
-  ownerTenantId,
-  canvasID,
-}: { ownerTenantId?: string; canvasID?: string } = {}) {
+  resourceTenantId,
+  ownerUserId,
+}: {
+  resourceTenantId?: string;
+  ownerUserId?: string | null;
+} = {}) {
   const nodes = useGraphStore((state) => state.nodes);
   const edges = useGraphStore((state) => state.edges);
   const editedNodeFormIds = useGraphStore((state) => state.editedNodeFormIds);
@@ -75,21 +78,28 @@ export function useCanvasChecklist({
     data: memoryList,
     isLoading: memoryLoading,
     isError: memoryError,
-  } = useFetchAllMemoryList(canvasID);
-  // Model and template-group references use the canvas owner's tenant.
-  // Dataset and memory references are scoped by canvasID so both the canvas
-  // owner and current user can use the resource.
+  } = useFetchAllMemoryList(ownerUserId);
+  // Model, template-group, memory, and dataset references use the canvas
+  // owner's access scope.
   const { validIds: modelValidIds, isFetched: modelsFetched } =
-    useModelValidIds(ModelTypeMap.llm_id, ownerTenantId);
+    useModelValidIds(ModelTypeMap.llm_id, resourceTenantId, ownerUserId);
+  const {
+    validIds: categorizeModelValidIds,
+    isFetched: categorizeModelsFetched,
+  } = useModelValidIds(
+    ['chat', 'vlm', 'decision'],
+    resourceTenantId,
+    ownerUserId,
+  );
   const {
     groups: templateGroups,
     isFetched: templateGroupsFetched,
     isError: templateGroupsError,
-  } = useFetchAllCompilationTemplateGroups(ownerTenantId);
+  } = useFetchAllCompilationTemplateGroups(ownerUserId);
   const datasetIds = useMemo(() => collectAllDatasetIds(nodes), [nodes]);
   const { staleDatasetIds, settled: datasetsSettled } = useStaleDatasetIds(
     datasetIds,
-    canvasID,
+    ownerUserId,
   );
 
   const inputs: CanvasChecklistInputs = useMemo(
@@ -105,6 +115,9 @@ export function useCanvasChecklist({
           ? new Set(memoryList?.map((x) => x.id))
           : undefined,
       modelValidIds: modelsFetched ? modelValidIds : undefined,
+      categorizeModelValidIds: categorizeModelsFetched
+        ? categorizeModelValidIds
+        : undefined,
       staleDatasetIds: datasetsSettled ? staleDatasetIds : undefined,
       // The groups query fetches only the first page (page_size: 100) — a
       // full page means some groups live beyond it, so hold off instead of
@@ -127,6 +140,8 @@ export function useCanvasChecklist({
       memoryList,
       modelsFetched,
       modelValidIds,
+      categorizeModelsFetched,
+      categorizeModelValidIds,
       datasetsSettled,
       staleDatasetIds,
       templateGroups,

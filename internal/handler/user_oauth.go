@@ -115,16 +115,16 @@ func (h *UserHandler) oauthCallback(c *gin.Context, channel string) {
 	ctx := c.Request.Context()
 	startAt := time.Now()
 	operationLog := &common.OperationLog{
-		EventTime:    startAt,
-		Operation:    "login",
-		APIPath:      c.FullPath(),
-		HTTPMethod:   c.Request.Method,
-		IPAddress:    c.ClientIP(),
-		ResourceName: channel,
+		EventTime:  startAt,
+		Operation:  "login",
+		APIPath:    c.FullPath(),
+		HTTPMethod: c.Request.Method,
+		IPAddress:  c.ClientIP(),
+		Resources:  map[string]any{"channel": channel},
 	}
 	fail := func(code string) {
-		operationLog.ErrorCode = uint16(common.CodeAuthenticationError)
-		operationLog.Message = code
+		operationLog.Code = int(common.CodeAuthenticationError)
+		operationLog.Error = errors.New(code)
 		oauthErrorRedirect(c, code)
 	}
 	defer func() {
@@ -193,7 +193,7 @@ func (h *UserHandler) oauthCallback(c *gin.Context, channel string) {
 		fail("email_missing")
 		return
 	}
-	operationLog.ResourceName = info.Email
+	operationLog.Resources["email"] = info.Email
 
 	var groupPlan *oauth.TeamPlan
 	if channelCfg.GroupSync.RequireMappedGroup {

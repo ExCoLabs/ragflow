@@ -65,7 +65,7 @@ func useMetaIndexDocs(t *testing.T, meta common.MetaData) {
 
 func mustApplyMetaDataFilter(t *testing.T, ctx context.Context, filter map[string]interface{}, question string, model *modelModule.ChatModel, base, kbIDs []string, resolver ...ManualValueResolver) []string {
 	t.Helper()
-	ids, err := ApplyMetaDataFilter(ctx, filter, question, model, base, kbIDs, resolver...)
+	ids, err := ApplyMetaDataFilter(ctx, filter, question, testChatRef(model), base, kbIDs, resolver...)
 	if err != nil {
 		t.Fatalf("ApplyMetaDataFilter: %v", err)
 	}
@@ -74,7 +74,7 @@ func mustApplyMetaDataFilter(t *testing.T, ctx context.Context, filter map[strin
 
 func mustApplyMetaDataFilterWithDiagnostics(t *testing.T, ctx context.Context, filter map[string]interface{}, question string, model *modelModule.ChatModel, base, kbIDs []string, diagnostics *common.MetadataFilterDiagnostic, resolver ...ManualValueResolver) []string {
 	t.Helper()
-	ids, err := ApplyMetaDataFilterWithDiagnostics(ctx, filter, question, model, base, kbIDs, diagnostics, resolver...)
+	ids, err := ApplyMetaDataFilterWithDiagnostics(ctx, filter, question, testChatRef(model), base, kbIDs, diagnostics, resolver...)
 	if err != nil {
 		t.Fatalf("ApplyMetaDataFilterWithDiagnostics: %v", err)
 	}
@@ -83,7 +83,7 @@ func mustApplyMetaDataFilterWithDiagnostics(t *testing.T, ctx context.Context, f
 
 func mustApplyMetaDataScope(t *testing.T, ctx context.Context, filter map[string]interface{}, question string, model *modelModule.ChatModel, base, kbIDs []string, chunkMeta *common.ChunkMetadataConfig, resolver ...ManualValueResolver) *MetaScope {
 	t.Helper()
-	scope, err := ApplyMetaDataScope(ctx, filter, question, model, base, kbIDs, chunkMeta, resolver...)
+	scope, err := ApplyMetaDataScope(ctx, filter, question, testChatRef(model), base, kbIDs, chunkMeta, resolver...)
 	if err != nil {
 		t.Fatalf("ApplyMetaDataScope: %v", err)
 	}
@@ -92,7 +92,7 @@ func mustApplyMetaDataScope(t *testing.T, ctx context.Context, filter map[string
 
 func mustApplyMetaDataScopeWithDiagnostics(t *testing.T, ctx context.Context, filter map[string]interface{}, question string, model *modelModule.ChatModel, base, kbIDs []string, chunkMeta *common.ChunkMetadataConfig, diagnostics *common.MetadataFilterDiagnostic, resolver ...ManualValueResolver) *MetaScope {
 	t.Helper()
-	scope, err := ApplyMetaDataScopeWithDiagnostics(ctx, filter, question, model, base, kbIDs, chunkMeta, diagnostics, resolver...)
+	scope, err := ApplyMetaDataScopeWithDiagnostics(ctx, filter, question, testChatRef(model), base, kbIDs, chunkMeta, diagnostics, resolver...)
 	if err != nil {
 		t.Fatalf("ApplyMetaDataScopeWithDiagnostics: %v", err)
 	}
@@ -129,4 +129,13 @@ func TestResolveMetaFilterDocIDsNormalisesOperators(t *testing.T) {
 			t.Errorf("op %q: err = %v, want ErrMetaFilterUnresolved", op, err)
 		}
 	}
+}
+
+// testChatRef wraps a test model the way callers without a group reference do;
+// nil stays nil so "no model" keeps its meaning.
+func testChatRef(model *modelModule.ChatModel) *ChatModelRef {
+	if model == nil {
+		return nil
+	}
+	return &ChatModelRef{Model: model}
 }

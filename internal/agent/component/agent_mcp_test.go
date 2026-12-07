@@ -1,3 +1,19 @@
+//
+//  Copyright 2026 The InfiniFlow Authors. All Rights Reserved.
+//
+//  Licensed under the Apache License, Version 2.0 (the "License");
+//  you may not use this file except in compliance with the License.
+//  You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+//  Unless required by applicable law or agreed to in writing, software
+//  distributed under the License is distributed on an "AS IS" BASIS,
+//  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+//  See the License for the specific language governing permissions and
+//  limitations under the License.
+//
+
 package component
 
 import (
@@ -11,6 +27,8 @@ import (
 	"ragflow/internal/entity"
 	"ragflow/internal/entity/models"
 	mcpclient "ragflow/internal/mcp/client"
+	"ragflow/internal/permission"
+	"ragflow/internal/permission/testsupport"
 	"ragflow/internal/utility"
 	"strings"
 	"sync/atomic"
@@ -43,7 +61,8 @@ func TestAgentMCPModelDispatch(t *testing.T) {
 	t.Cleanup(func() { common.LookupHost = lookup })
 	var dispatched atomic.Bool
 	const authToken = "ragflow-secret"
-	mcp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	// TLS server: CallTool refuses to send credential headers over http.
+	mcp := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.RawQuery != "" {
 			t.Error("MCP authentication unexpectedly appeared in the URL")
 		}
@@ -93,7 +112,7 @@ func TestAgentMCPModelDispatch(t *testing.T) {
 	state.Sys["user_id"] = "tenant"
 	state.Sys["canvas_id"] = "canvas"
 	state.Sys["session_id"] = "session"
-	ctx := withStateForTest(t.Context(), state)
+	ctx := permission.WithIdentity(withStateForTest(t.Context(), state), "tenant", "tenant")
 	p := mergeAgentParam(AgentParam{}, map[string]any{"mcp": []any{map[string]any{"mcp_id": "mcp", "tools": map[string]any{"route": map[string]any{"name": "route", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"origin": map[string]any{"type": "string"}}, "required": []string{"origin"}}}}}}})
 	tools, err := buildAgentTools(ctx, p)
 	if err != nil {
@@ -170,6 +189,7 @@ func TestAgentMCPModelDispatch(t *testing.T) {
 	}
 	state.Sys["user_id"] = "outsider"
 	state.Sys["tenant_id"] = "other-tenant"
+	ctx = permission.WithIdentity(withStateForTest(t.Context(), state), "outsider", "other-tenant")
 	if _, err := buildAgentTools(ctx, p); err == nil {
 		t.Fatal("MCP dependency access without canvas permission was allowed")
 	}
@@ -191,7 +211,7 @@ func TestAgentMCPToolNamesDoNotCollide(t *testing.T) {
 	state.Sys["tenant_id"] = "tenant"
 	state.Sys["user_id"] = "tenant"
 	state.Sys["canvas_id"] = "canvas"
-	ctx := withStateForTest(t.Context(), state)
+	ctx := permission.WithIdentity(withStateForTest(t.Context(), state), "tenant", "tenant")
 	p := AgentParam{Tools: nil, MCP: []any{
 		map[string]any{"mcp_id": "first", "tools": map[string]any{"search": map[string]any{"name": "web_search"}}},
 		map[string]any{"mcp_id": "second", "tools": map[string]any{"search": map[string]any{"name": "web_search"}}},
@@ -300,6 +320,9 @@ func addAgentMCPPermissionFixtures(t *testing.T, db *gorm.DB) {
 		ID: "canvas", UserID: "tenant", Permission: string(entity.TenantPermissionMe),
 	}).Error; err != nil {
 		t.Fatalf("create canvas permission fixture: %v", err)
+	}
+	if err := testsupport.PrepareEnterprisePermissionFixture(db, "tenant", "tenant"); err != nil {
+		t.Fatalf("prepare permission fixture: %v", err)
 	}
 }
 

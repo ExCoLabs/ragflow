@@ -39,6 +39,8 @@ import (
 	modelModule "ragflow/internal/entity/models"
 )
 
+var extraNewlinesRe = regexp.MustCompile(`\n{3,}`)
+
 // MetaFilterCondition represents a single filter condition
 type MetaFilterCondition struct {
 	Key   string      `json:"key"`
@@ -201,7 +203,7 @@ func renderMetaFilterTemplate(currentDate, metadataKeys, question, constraints, 
 	}
 	// Clean up any extra newlines from removed blocks, before the values go
 	// in so a value's own blank lines survive.
-	result = regexp.MustCompile(`\n{3,}`).ReplaceAllString(result, "\n\n")
+	result = extraNewlinesRe.ReplaceAllString(result, "\n\n")
 
 	// A single pass: a substituted value is not scanned for further placeholders.
 	result = strings.NewReplacer(
@@ -505,7 +507,7 @@ func applySingleCondition(metaData map[string]interface{}, condition MetaFilterC
 		}
 	case "contains":
 		for val, docIDs := range valueMap {
-			if strings.Contains(strings.ToLower(val), strings.ToLower(strValue)) {
+			if common.ContainsFold(val, strValue) {
 				switch v := docIDs.(type) {
 				case []interface{}:
 					for _, id := range v {
@@ -520,7 +522,7 @@ func applySingleCondition(metaData map[string]interface{}, condition MetaFilterC
 		}
 	case "not contains":
 		for val, docIDs := range valueMap {
-			if !strings.Contains(strings.ToLower(val), strings.ToLower(strValue)) {
+			if !common.ContainsFold(val, strValue) {
 				switch v := docIDs.(type) {
 				case []interface{}:
 					for _, id := range v {
@@ -801,6 +803,21 @@ func metaKeyDescriptions(fields []common.MetadataFieldDef) map[string]string {
 	return out
 }
 
+// genMetaFilterWithFailover runs the GenMetaFilter LLM call under the shared
+// gp- group failover: a member failure flips that member inactive and retries
+// on the next member. A nil chatRef (or one that resolves to no model)
+// surfaces the same error a nil GenMetaFilter model does, so the caller's
+// degrade path — keep the caller's own document scope — is unchanged.
+func genMetaFilterWithFailover(ctx context.Context, chatRef *ChatModelRef, valueSpace common.MetaValueSpace, question string, constraints map[string]string, descriptions map[string]string, opts ...MetaFilterPromptOptions) (*MetaFilterResult, error) {
+	var filters *MetaFilterResult
+	err := chatRef.Invoke(ctx, func(ctx context.Context, chatModel *modelModule.ChatModel) error {
+		result, gerr := GenMetaFilter(ctx, chatModel, valueSpace, question, constraints, descriptions, opts...)
+		filters = result
+		return gerr
+	})
+	return filters, err
+}
+
 // ApplyMetaDataFilter applies metadata filtering rules and returns the document
 // scope retrieval must be constrained to.
 // Supports three modes:
@@ -831,13 +848,13 @@ func ApplyMetaDataFilter(
 	ctx context.Context,
 	metaDataFilter map[string]interface{},
 	question string,
-	chatModel *modelModule.ChatModel,
+	chatRef *ChatModelRef,
 	baseDocIDs []string,
 	kbIDs []string,
 	manualValueResolver ...ManualValueResolver,
 ) ([]string, error) {
 	return ApplyMetaDataFilterWithDiagnostics(
-		ctx, metaDataFilter, question, chatModel, baseDocIDs, kbIDs, nil, manualValueResolver...,
+		ctx, metaDataFilter, question, chatRef, baseDocIDs, kbIDs, nil, manualValueResolver...,
 	)
 }
 
@@ -850,7 +867,7 @@ func ApplyMetaDataFilterWithDiagnostics(
 	ctx context.Context,
 	metaDataFilter map[string]interface{},
 	question string,
-	chatModel *modelModule.ChatModel,
+	chatRef *ChatModelRef,
 	baseDocIDs []string,
 	kbIDs []string,
 	diagnostics *common.MetadataFilterDiagnostic,
@@ -898,7 +915,7 @@ func ApplyMetaDataFilterWithDiagnostics(
 			record("not_generated", nil, "", 0)
 			return nil, nil
 		}
-		filters, err := GenMetaFilter(ctx, chatModel, space, question, nil, loadMetaKeyDescriptions(ctx, kbIDs), MetaFilterPromptOptions{Instructions: MetaFilterInstructions(metaDataFilter)})
+		filters, err := genMetaFilterWithFailover(ctx, chatRef, space, question, nil, loadMetaKeyDescriptions(ctx, kbIDs), MetaFilterPromptOptions{Instructions: MetaFilterInstructions(metaDataFilter)})
 		if err != nil {
 			common.Warn("Failed to generate meta filter", zap.Error(err))
 			record("not_generated", nil, "", 0)
@@ -941,7 +958,7 @@ func ApplyMetaDataFilterWithDiagnostics(
 			}
 
 			if len(filteredSpace) > 0 {
-				filters, err := GenMetaFilter(ctx, chatModel, filteredSpace, question, constraints, loadMetaKeyDescriptions(ctx, kbIDs), MetaFilterPromptOptions{Instructions: MetaFilterInstructions(metaDataFilter)})
+				filters, err := genMetaFilterWithFailover(ctx, chatRef, filteredSpace, question, constraints, loadMetaKeyDescriptions(ctx, kbIDs), MetaFilterPromptOptions{Instructions: MetaFilterInstructions(metaDataFilter)})
 				if err != nil {
 					common.Warn("Failed to generate meta filter", zap.Error(err))
 					record("not_generated", nil, "", 0)
@@ -989,7 +1006,7 @@ func ApplyMetaDataFilterWithDiagnostics(
 					condition.Value = value
 				}
 				if op, ok := cond["op"].(string); ok {
-					condition.Op = op
+					condition.Op = common.NormalizeOperator(op)
 				}
 				conditions = append(conditions, condition)
 			}
@@ -1156,7 +1173,8 @@ func (s *ChatPipelineService) chatMetadataScope(ctx context.Context, chat *entit
 	if chat.MetaDataFilter == nil || len(*chat.MetaDataFilter) == 0 || len(kbIDs) == 0 || question == "" {
 		return docIDs, nil, nil
 	}
-	scope, err := ApplyMetaDataScope(ctx, *chat.MetaDataFilter, question, model, docIDs, kbIDs, chunkMeta)
+	chatRef := &ChatModelRef{TenantID: chat.TenantID, Ref: strings.TrimSpace(chat.LLMID), Model: model}
+	scope, err := ApplyMetaDataScope(ctx, *chat.MetaDataFilter, question, chatRef, docIDs, kbIDs, chunkMeta)
 	if err != nil {
 		return nil, nil, err
 	}

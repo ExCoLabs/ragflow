@@ -78,9 +78,8 @@ func setupOAuthTest(t *testing.T, autoRegister, webhook string, extraConf ...str
 		t.Fatalf("server.Init: %v", err)
 	}
 
-	prevAdmin := local.GetAdminStatus()
-	local.SetAdminStatus(0, "")
-	t.Cleanup(func() { local.SetAdminStatus(prevAdmin.Status, prevAdmin.Reason) })
+	local.InitAdminStatus()
+	local.SetAdminStatus(local.Available, "unit test")
 
 	db, err := gorm.Open(sqlite.Open("file:"+url.QueryEscape(t.Name())+"?mode=memory&cache=shared"), &gorm.Config{TranslateError: true})
 	if err != nil {
@@ -95,7 +94,7 @@ func setupOAuthTest(t *testing.T, autoRegister, webhook string, extraConf ...str
 	t.Cleanup(func() { dao.DB = origDB })
 
 	gin.SetMode(gin.TestMode)
-	h := NewUserHandler(service.NewUserService())
+	h := NewUserHandler(service.NewUserService(), service.NewUserTenantService())
 	r := gin.New()
 	api := r.Group("/api/v1")
 	api.GET("/auth/login/channels", h.GetLoginChannels)
@@ -351,12 +350,12 @@ user_default_llm:
 		}
 	}
 
-	var tenant entity.Tenant
-	if err := env.db.First(&tenant, "id = ?", user.ID).Error; err != nil {
+	var owner entity.UserTenant
+	if err := env.db.First(&owner, "user_id = ? AND tenant_id = ? AND role = ?", user.ID, user.ID, "owner").Error; err != nil {
 		t.Fatal(err)
 	}
-	if tenant.LLMID != "chat-1@main@OpenAI-API-Compatible" || tenant.EmbdID != "embed-1@main@OpenAI-API-Compatible" {
-		t.Errorf("tenant defaults = %q / %q", tenant.LLMID, tenant.EmbdID)
+	if owner.LLMID != "chat-1@main@OpenAI-API-Compatible" || owner.EmbdID != "embed-1@main@OpenAI-API-Compatible" {
+		t.Errorf("owner defaults = %q / %q", owner.LLMID, owner.EmbdID)
 	}
 }
 

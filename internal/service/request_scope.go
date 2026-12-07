@@ -136,13 +136,19 @@ func (s *AgentService) preflightRequestScope(ctx context.Context, callerID, owne
 		return fmt.Errorf("request scope validation requires configured storage: %w", ErrAgentStorageError)
 	}
 	checker := permission.NewDatabaseChecker(dao.DB)
+	callerCtx := ctx
+	if permission.UserIDFromContext(ctx) != callerID {
+		callerCtx = permission.WithIdentity(ctx, callerID, permission.TenantIDFromContext(ctx))
+	}
+	// The canvas owner's personal tenant shares the owner's user id.
+	ownerCtx := permission.WithIdentity(ctx, ownerID, ownerID)
 	for _, id := range requested {
 		ref := permission.ResourceRef{Kind: permission.ResourceKindDataset, ID: id}
-		if err := checker.CheckResource(ctx, permission.Subject{UserID: callerID}, ref, permission.OperationUse); err != nil {
+		if err := checker.CheckResource(callerCtx, ref, permission.OperationUse); err != nil {
 			return fmt.Errorf("meta_data_filter dataset is not authorized for the caller: %w", ErrRequestScopeInvalid)
 		}
 		if ownerID != "" && ownerID != callerID {
-			if err := checker.CheckResource(ctx, permission.Subject{UserID: ownerID}, ref, permission.OperationUse); err != nil {
+			if err := checker.CheckResource(ownerCtx, ref, permission.OperationUse); err != nil {
 				return fmt.Errorf("meta_data_filter dataset is not authorized for the agent owner: %w", ErrRequestScopeInvalid)
 			}
 		}

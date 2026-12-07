@@ -14,9 +14,9 @@
  *  limitations under the License.
  */
 
-import api from '@/utils/api';
-import registerServer from '@/utils/register-server';
-import request, { post } from '@/utils/request';
+import api from "@/utils/api";
+import registerServer from "@/utils/register-server";
+import request, { post } from "@/utils/request";
 
 const {
   login,
@@ -36,59 +36,59 @@ const {
 const methods = {
   login: {
     url: login,
-    method: 'post',
+    method: "post",
   },
   logout: {
     url: logout,
-    method: 'post',
+    method: "post",
   },
   register: {
     url: register,
-    method: 'post',
+    method: "post",
   },
   setting: {
     url: setting,
-    method: 'patch',
+    method: "patch",
   },
   userInfo: {
     url: userInfo,
-    method: 'get',
+    method: "get",
   },
   getTenantInfo: {
     url: tenantInfo,
-    method: 'get',
+    method: "get",
   },
   getSystemVersion: {
     url: getSystemVersion,
-    method: 'get',
+    method: "get",
   },
   listToken: {
     url: getSystemTokenList,
-    method: 'get',
+    method: "get",
   },
   createToken: {
     url: createSystemToken,
-    method: 'post',
+    method: "post",
   },
   removeToken: {
     url: removeSystemToken,
-    method: 'delete',
+    method: "delete",
   },
   getSystemConfig: {
     url: getSystemConfig,
-    method: 'get',
+    method: "get",
   },
   setLangfuseConfig: {
     url: setLangfuseConfig,
-    method: 'put',
+    method: "put",
   },
   getLangfuseConfig: {
     url: setLangfuseConfig,
-    method: 'get',
+    method: "get",
   },
   deleteLangfuseConfig: {
     url: setLangfuseConfig,
-    method: 'delete',
+    method: "delete",
   },
 } as const;
 

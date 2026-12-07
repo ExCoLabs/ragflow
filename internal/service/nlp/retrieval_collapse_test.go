@@ -103,10 +103,10 @@ func TestVerifiedDocCopyPruningPreservesUniqueEvidence(t *testing.T) {
 
 func collapseRetrievalRows() []map[string]interface{} {
 	return []map[string]interface{}{
-		{"id": "a1", "content_ltks": "alpha", "content_with_weight": "alpha paragraph", "docnm_kwd": "a.pdf", "kb_id": "kb-1", "_score": 0.9},
-		{"id": "b1", "content_ltks": "alpha", "content_with_weight": "alpha  paragraph\n", "docnm_kwd": "b.pdf", "kb_id": "kb-2", "_score": 0.8},
-		{"id": "a2", "content_ltks": "alpha", "content_with_weight": "alpha distinct", "docnm_kwd": "a.pdf", "kb_id": "kb-1", "_score": 0.7},
-		{"id": "c1", "content_ltks": "alpha", "content_with_weight": "alpha paragraph", "docnm_kwd": "c.pdf", "kb_id": "kb-1", "_score": 0.6},
+		{"id": "a1", "doc_id": "doc-a", "content_ltks": "alpha", "content_with_weight": "alpha paragraph", "docnm_kwd": "a.pdf", "kb_id": "kb-1", "_score": 0.9},
+		{"id": "b1", "doc_id": "doc-b", "content_ltks": "alpha", "content_with_weight": "alpha  paragraph\n", "docnm_kwd": "b.pdf", "kb_id": "kb-2", "_score": 0.8},
+		{"id": "a2", "doc_id": "doc-a", "content_ltks": "alpha", "content_with_weight": "alpha distinct", "docnm_kwd": "a.pdf", "kb_id": "kb-1", "_score": 0.7},
+		{"id": "c1", "doc_id": "doc-c", "content_ltks": "alpha", "content_with_weight": "alpha paragraph", "docnm_kwd": "c.pdf", "kb_id": "kb-1", "_score": 0.6},
 	}
 }
 
@@ -116,6 +116,7 @@ func runCollapseRetrieval(t *testing.T, collapse *bool) *RetrievalResult {
 	globalQueryBuilder = NewQueryBuilder()
 	defer func() { globalQueryBuilder = oldQueryBuilder }()
 
+	newRetrievalTestDB(t, "doc-a", "doc-b", "doc-c")
 	service := NewRetrievalService(&retrievalCountEngine{rows: collapseRetrievalRows()}, &dao.DocumentDAO{})
 	top := 10
 	threshold := 0.5
@@ -136,7 +137,7 @@ func runCollapseRetrieval(t *testing.T, collapse *bool) *RetrievalResult {
 	return result
 }
 
-func chunkIDs(chunks []map[string]interface{}) []string {
+func resultChunkIDs(chunks []map[string]interface{}) []string {
 	ids := make([]string, 0, len(chunks))
 	for _, chunk := range chunks {
 		ids = append(ids, chunk["chunk_id"].(string))
@@ -147,8 +148,8 @@ func chunkIDs(chunks []map[string]interface{}) []string {
 func TestRetrievalCollapsesDuplicateChunksByDefault(t *testing.T) {
 	result := runCollapseRetrieval(t, nil)
 
-	if want := []string{"a1", "a2"}; !reflect.DeepEqual(chunkIDs(result.Chunks), want) {
-		t.Fatalf("chunk ids = %v, want %v", chunkIDs(result.Chunks), want)
+	if want := []string{"a1", "a2"}; !reflect.DeepEqual(resultChunkIDs(result.Chunks), want) {
+		t.Fatalf("chunk ids = %v, want %v", resultChunkIDs(result.Chunks), want)
 	}
 	if result.Total != 2 {
 		t.Fatalf("total = %d, want 2", result.Total)
@@ -159,7 +160,7 @@ func TestRetrievalCollapsesDuplicateChunksByDefault(t *testing.T) {
 		t.Fatalf("duplicates = %#v, want two entries", result.Chunks[0]["duplicates"])
 	}
 	first := duplicates[0]
-	if first["chunk_id"] != "b1" || first["document_name"] != "b.pdf" || first["dataset_id"] != "kb-2" || first["document_id"] != "" {
+	if first["chunk_id"] != "b1" || first["document_name"] != "b.pdf" || first["dataset_id"] != "kb-2" || first["document_id"] != "doc-b" {
 		t.Fatalf("first duplicate = %#v", first)
 	}
 	if sim, _ := first["similarity"].(float64); sim <= 0 {
@@ -184,8 +185,8 @@ func TestRetrievalCollapsesDuplicateChunksByDefault(t *testing.T) {
 func TestRetrievalCollapseDuplicatesOptOut(t *testing.T) {
 	result := runCollapseRetrieval(t, new(false))
 
-	if want := []string{"a1", "b1", "a2", "c1"}; !reflect.DeepEqual(chunkIDs(result.Chunks), want) {
-		t.Fatalf("chunk ids = %v, want %v", chunkIDs(result.Chunks), want)
+	if want := []string{"a1", "b1", "a2", "c1"}; !reflect.DeepEqual(resultChunkIDs(result.Chunks), want) {
+		t.Fatalf("chunk ids = %v, want %v", resultChunkIDs(result.Chunks), want)
 	}
 	if result.Total != 4 {
 		t.Fatalf("total = %d, want 4", result.Total)
@@ -216,7 +217,7 @@ func crowdedRetrievalRows() []map[string]interface{} {
 	for _, text := range []string{"A", "B", "C"} {
 		for copyNo := 1; copyNo <= 4; copyNo++ {
 			rows = append(rows, map[string]interface{}{
-				"id": fmt.Sprintf("%s%d", text, copyNo), "content_ltks": "alpha",
+				"id": fmt.Sprintf("%s%d", text, copyNo), "doc_id": fmt.Sprintf("doc-%s%d", text, copyNo), "content_ltks": "alpha",
 				"content_with_weight": "alpha " + text, "docnm_kwd": fmt.Sprintf("%s(%d).pdf", text, copyNo), "_score": score,
 			})
 			score -= 0.01
@@ -224,7 +225,7 @@ func crowdedRetrievalRows() []map[string]interface{} {
 	}
 	for i := 0; i < 6; i++ {
 		rows = append(rows, map[string]interface{}{
-			"id": fmt.Sprintf("d%d", i), "content_ltks": "alpha",
+			"id": fmt.Sprintf("d%d", i), "doc_id": fmt.Sprintf("doc-d%d", i), "content_ltks": "alpha",
 			"content_with_weight": fmt.Sprintf("alpha distinct %d", i), "docnm_kwd": fmt.Sprintf("d%d.pdf", i), "_score": score,
 		})
 		score -= 0.01
@@ -238,7 +239,13 @@ func runCrowdedRetrieval(t *testing.T, collapse *bool) (*RetrievalResult, *knnRe
 	globalQueryBuilder = NewQueryBuilder()
 	defer func() { globalQueryBuilder = oldQueryBuilder }()
 
-	eng := &knnRecordingEngine{retrievalCountEngine: retrievalCountEngine{rows: crowdedRetrievalRows()}}
+	rows := crowdedRetrievalRows()
+	docIDs := make([]string, 0, len(rows))
+	for _, row := range rows {
+		docIDs = append(docIDs, row["doc_id"].(string))
+	}
+	newRetrievalTestDB(t, docIDs...)
+	eng := &knnRecordingEngine{retrievalCountEngine: retrievalCountEngine{rows: rows}}
 	service := NewRetrievalService(eng, &dao.DocumentDAO{})
 	threshold, vectorWeight, window := 0.5, 1.0, 6
 	result, err := service.Retrieval(t.Context(), &RetrievalRequest{
@@ -266,8 +273,8 @@ func TestRetrievalCollapsesCopiesBeforeTheRerankWindow(t *testing.T) {
 	if want := []int{6}; !reflect.DeepEqual(eng.scoredCounts, want) {
 		t.Fatalf("scored candidates = %v, want one distinct text per rerank slot %v", eng.scoredCounts, want)
 	}
-	if want := []string{"A1", "B1", "C1", "d0", "d1", "d2"}; !reflect.DeepEqual(chunkIDs(result.Chunks), want) {
-		t.Fatalf("chunk ids = %v, want %v", chunkIDs(result.Chunks), want)
+	if want := []string{"A1", "B1", "C1", "d0", "d1", "d2"}; !reflect.DeepEqual(resultChunkIDs(result.Chunks), want) {
+		t.Fatalf("chunk ids = %v, want %v", resultChunkIDs(result.Chunks), want)
 	}
 	if result.Total != 6 {
 		t.Fatalf("total = %d, want the 6 distinct texts of the window", result.Total)
@@ -294,8 +301,8 @@ func TestRetrievalWithoutCollapseKeepsTheRerankWindow(t *testing.T) {
 	if want := []int{6}; !reflect.DeepEqual(eng.searchLimits, want) || !reflect.DeepEqual(eng.scoredCounts, want) {
 		t.Fatalf("search limits = %v, scored = %v, want exactly the rerank window", eng.searchLimits, eng.scoredCounts)
 	}
-	if want := []string{"A1", "A2", "A3", "A4", "B1", "B2"}; !reflect.DeepEqual(chunkIDs(result.Chunks), want) {
-		t.Fatalf("chunk ids = %v, want %v", chunkIDs(result.Chunks), want)
+	if want := []string{"A1", "A2", "A3", "A4", "B1", "B2"}; !reflect.DeepEqual(resultChunkIDs(result.Chunks), want) {
+		t.Fatalf("chunk ids = %v, want %v", resultChunkIDs(result.Chunks), want)
 	}
 }
 

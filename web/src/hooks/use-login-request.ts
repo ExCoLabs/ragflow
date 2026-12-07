@@ -14,20 +14,20 @@
  *  limitations under the License.
  */
 
-import message from '@/components/ui/message';
-import { Authorization } from '@/constants/authorization';
+import message from "@/components/ui/message";
+import { Authorization } from "@/constants/authorization";
 import userService, {
   getLoginChannels,
   loginWithChannel,
-} from '@/services/user-service';
+} from "@/services/user-service";
 import {
   default as authorizationUtil,
   redirectToLogin,
   default as storage,
-} from '@/utils/authorization-util';
-import { useMutation, useQuery } from '@tanstack/react-query';
-import { useTranslation } from 'react-i18next';
-import { useSaveSetting } from './use-user-setting-request';
+} from "@/utils/authorization-util";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
+import { useSaveSetting } from "./use-user-setting-request";
 
 export interface ILoginRequestBody {
   email: string;
@@ -38,36 +38,6 @@ export interface IRegisterRequestBody extends ILoginRequestBody {
   nickname: string;
 }
 
-export interface ILoginChannel {
-  channel: string;
-  display_name: string;
-  icon: string;
-}
-
-export const useLoginChannels = () => {
-  const { data, isLoading } = useQuery({
-    queryKey: ['loginChannels'],
-    queryFn: async () => {
-      const { data: res = {} } = await getLoginChannels();
-      return res.data || [];
-    },
-  });
-
-  return { channels: data as ILoginChannel[], loading: isLoading };
-};
-
-export const useLoginWithChannel = () => {
-  const { isPending: loading, mutateAsync } = useMutation({
-    mutationKey: ['loginWithChannel'],
-    mutationFn: async (channel: string) => {
-      loginWithChannel(channel);
-      return Promise.resolve();
-    },
-  });
-
-  return { loading, login: mutateAsync };
-};
-
 export const useLogin = () => {
   const { saveSetting } = useSaveSetting(true);
   const {
@@ -75,7 +45,7 @@ export const useLogin = () => {
     isPending: loading,
     mutateAsync,
   } = useMutation({
-    mutationKey: ['login'],
+    mutationKey: ["login"],
     mutationFn: async (params: { email: string; password: string }) => {
       const { data: res = {}, response } = await userService.login(params);
       if (res.code === 0) {
@@ -91,10 +61,10 @@ export const useLogin = () => {
           name: data.nickname,
           email: data.email,
         };
-        authorizationUtil.setItems({
-          Authorization: authorization,
+        authorizationUtil.saveLoginCredentials({
+          authorization,
+          token,
           userInfo: JSON.stringify(userInfo),
-          Token: token,
         });
       }
       return res.code;
@@ -112,7 +82,7 @@ export const useRegister = () => {
     isPending: loading,
     mutateAsync,
   } = useMutation({
-    mutationKey: ['register'],
+    mutationKey: ["register"],
     mutationFn: async (params: {
       email: string;
       password: string;
@@ -120,13 +90,13 @@ export const useRegister = () => {
     }) => {
       const { data = {} } = await userService.register(params);
       if (data.code === 0) {
-        message.success(t('message.registered'));
+        message.success(t("message.registered"));
       } else if (
         data.message &&
-        data.message.includes('registration is disabled')
+        data.message.includes("registration is disabled")
       ) {
         message.error(
-          t('message.registerDisabled') || 'User registration is disabled',
+          t("message.registerDisabled") || "User registration is disabled",
         );
       }
       return data.code;
@@ -143,11 +113,11 @@ export const useLogout = () => {
     isPending: loading,
     mutateAsync,
   } = useMutation({
-    mutationKey: ['logout'],
+    mutationKey: ["logout"],
     mutationFn: async () => {
       const { data = {} } = await userService.logout();
       if (data.code === 0) {
-        message.success(t('message.logout'));
+        message.success(t("message.logout"));
         authorizationUtil.removeAll();
         redirectToLogin();
       }
@@ -156,4 +126,34 @@ export const useLogout = () => {
   });
 
   return { data, loading, logout: mutateAsync };
+};
+
+export interface ILoginChannel {
+  channel: string;
+  display_name: string;
+  icon: string;
+}
+
+export const useLoginChannels = () => {
+  const { data, isLoading } = useQuery({
+    queryKey: ["loginChannels"],
+    queryFn: async () => {
+      const { data: res = {} } = await getLoginChannels();
+      return res.data || [];
+    },
+  });
+
+  return { channels: data as ILoginChannel[], loading: isLoading };
+};
+
+export const useLoginWithChannel = () => {
+  const { isPending: loading, mutateAsync } = useMutation({
+    mutationKey: ["loginWithChannel"],
+    mutationFn: async (channel: string) => {
+      loginWithChannel(channel);
+      return Promise.resolve();
+    },
+  });
+
+  return { loading, login: mutateAsync };
 };

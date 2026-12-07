@@ -140,7 +140,8 @@ func TestApplyChunkMetaScope(t *testing.T) {
 		t.Fatalf("should = %v", boolMap["should"])
 	}
 
-	// An id list already uses should as a constraint: it moves under must.
+	// An id list is a constraint: it must stay required while the boosts stay
+	// optional, whether the builder puts it under filter or a top-level should.
 	withIDs := buildBoolQueryFromCondition(map[string]interface{}{"id": []string{"c1"}}, []string{"kb1"}, false, false)
 	got, err = applyChunkMetaScope(withIDs, &common.ChunkMetaScope{Boosts: scope.Boosts})
 	if err != nil {
@@ -150,10 +151,22 @@ func TestApplyChunkMetaScope(t *testing.T) {
 	if _, constrained := boolMap["minimum_should_match"]; constrained {
 		t.Fatal("boost clauses must not inherit the id constraint")
 	}
-	must := boolMap["must"].([]interface{})
-	inner := must[len(must)-1].(map[string]interface{})["bool"].(map[string]interface{})
-	if inner["minimum_should_match"] != 1 || len(inner["should"].([]interface{})) != 2 {
-		t.Fatalf("id constraint lost: %v", inner)
+	required, _ := boolMap["filter"].([]interface{})
+	if must, ok := boolMap["must"].([]interface{}); ok {
+		required = append(required, must...)
+	}
+	idConstrained := false
+	for _, clause := range required {
+		inner, _ := clause.(map[string]interface{})["bool"].(map[string]interface{})
+		if inner != nil && inner["minimum_should_match"] == 1 && len(inner["should"].([]interface{})) == 2 {
+			idConstrained = true
+		}
+	}
+	if !idConstrained {
+		t.Fatalf("id constraint lost: %v", boolMap)
+	}
+	if len(boolMap["should"].([]interface{})) != 1 {
+		t.Fatalf("should = %v, want only the boost", boolMap["should"])
 	}
 }
 

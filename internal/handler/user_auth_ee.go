@@ -17,57 +17,15 @@
 package handler
 
 import (
-	"fmt"
 	"ragflow/internal/common"
-	"ragflow/internal/entity"
 
 	"github.com/gin-gonic/gin"
 )
-
-func (h *UserHandler) OAuthCallback(c *gin.Context) {
-	common.ErrorWithCode(c, common.CodeNotImplemented, "OAuthCallback not implemented")
-}
 
 // GitHubAuthCallback serves the static /auth/oauth/github/callback route,
 // which shadows the generic one for a channel named "github".
 func (h *UserHandler) GitHubAuthCallback(c *gin.Context) {
 	h.oauthCallback(c, "github")
-}
-
-func (h *UserHandler) LarkAuthCallback(c *gin.Context) {
-	common.ErrorWithCode(c, common.CodeNotImplemented, "LarkAuthCallback not implemented")
-}
-
-func (h *UserHandler) ICBCAuthCallback(c *gin.Context) {
-	common.ErrorWithCode(c, common.CodeNotImplemented, "ICBCAuthCallback not implemented")
-}
-
-func (h *UserHandler) AzureAuthCallback(c *gin.Context) {
-	common.ErrorWithCode(c, common.CodeNotImplemented, "AzureAuthCallback not implemented")
-}
-
-func (h *UserHandler) AzureAuthLogin(c *gin.Context) {
-	common.ErrorWithCode(c, common.CodeNotImplemented, "AzureAuthLogin not implemented")
-}
-
-func (h *UserHandler) Captcha(c *gin.Context) {
-	common.ErrorWithCode(c, common.CodeNotImplemented, "Captcha not implemented")
-}
-
-func (h *UserHandler) SendOTP(c *gin.Context) {
-	common.ErrorWithCode(c, common.CodeNotImplemented, "SendOTP not implemented")
-}
-
-func (h *UserHandler) VerifyOTP(c *gin.Context) {
-	common.ErrorWithCode(c, common.CodeNotImplemented, "VerifyOTP not implemented")
-}
-
-func (h *UserHandler) IsAdmin(c *gin.Context) {
-	common.ErrorWithCode(c, common.CodeNotImplemented, "IsAdmin not implemented")
-}
-
-func (h *UserHandler) GetMeta(c *gin.Context) {
-	common.ErrorWithCode(c, common.CodeNotImplemented, "GetMeta not implemented")
 }
 
 // OAuthLogin starts an SSO login through a channel of the `oauth:` config.
@@ -84,15 +42,8 @@ func (h *UserHandler) OAuthChannelCallback(c *gin.Context) {
 func (h *UserHandler) GetLoginChannels(c *gin.Context) {
 	channels, code, err := h.userService.GetLoginChannels()
 	if err != nil {
-		common.ResponseWithCodeData(c, code, []interface{}{}, "Load channels failure, error: "+err.Error())
+		common.Respond(c, 0, code, []interface{}{}, "Load channels failure, error: "+err.Error())
 		return
 	}
-	common.SuccessWithData(c, channels, "success")
-}
-
-func issueUserAccessToken(user *entity.User, secretKey string) (string, error) {
-	if user == nil || user.AccessToken == nil {
-		return "", fmt.Errorf("user access token is missing")
-	}
-	return common.DumpAccessToken(*user.AccessToken, "", secretKey)
+	common.RespondSuccess(c, channels, "success")
 }

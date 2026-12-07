@@ -55,7 +55,7 @@ func TestFilterDocumentsKeepsBaseScopeWhenTheFilterCannotNarrow(t *testing.T) {
 
 	var diagnostic common.MetadataFilterDiagnostic
 	got, err := NewEnhancer(nil, nil).FilterDocuments(
-		t.Context(), map[string]any{"method": "auto"}, "who wrote it?", newFilterChatModel(), base, nil, &diagnostic,
+		t.Context(), map[string]any{"method": "auto"}, "who wrote it?", "", newFilterChatModel(), base, nil, &diagnostic,
 	)
 	if err != nil {
 		t.Fatalf("FilterDocuments: %v", err)
@@ -91,7 +91,7 @@ func TestFilterDocumentsFailsWithoutTheMetadataIndex(t *testing.T) {
 	}
 
 	got, err := NewEnhancer(nil, nil).FilterDocuments(
-		t.Context(), filter, "", nil, []string{"doc-1"}, []string{"kb-1"}, nil,
+		t.Context(), filter, "", "", nil, []string{"doc-1"}, []string{"kb-1"}, nil,
 	)
 	if !errors.Is(err, service.ErrMetaFilterUnresolved) || got != nil {
 		t.Fatalf("got %v, %v; want ErrMetaFilterUnresolved", got, err)

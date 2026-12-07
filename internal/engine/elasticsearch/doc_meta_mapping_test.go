@@ -21,8 +21,62 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
+
+	"ragflow/internal/utility"
 )
+
+// The startup PUT body must stay valid JSON declaring the numeric metadata
+// fields with their intended types.
+func TestDocMetaTypedFieldsBody(t *testing.T) {
+	var body map[string]any
+	if err := json.Unmarshal([]byte(docMetaTypedFieldsBody), &body); err != nil {
+		t.Fatalf("docMetaTypedFieldsBody is not valid JSON: %v", err)
+	}
+	props := body["properties"].(map[string]any)["meta_fields"].(map[string]any)["properties"].(map[string]any)
+	if got := props["work_experience_years"].(map[string]any)["type"]; got != "double" {
+		t.Errorf("work_experience_years type = %v, want double", got)
+	}
+	if got := props["highest_degree_level"].(map[string]any)["type"]; got != "integer" {
+		t.Errorf("highest_degree_level type = %v, want integer", got)
+	}
+}
+
+// The startup PUT and conf/doc_meta_es_mapping.json govern different index
+// generations (existing vs newly created); they must declare the same field
+// types or a fresh index and an old one would disagree.
+func TestDocMetaTypedFieldsBodyMatchesMappingFile(t *testing.T) {
+	mappingPath, err := utility.FindConfFileInProject("doc_meta_es_mapping.json")
+	if err != nil {
+		t.Fatalf("FindConfFileInProject: %v", err)
+	}
+	data, err := os.ReadFile(*mappingPath)
+	if err != nil {
+		t.Fatalf("ReadFile: %v", err)
+	}
+	var mapping struct {
+		Mappings struct {
+			Properties struct {
+				MetaFields struct {
+					Properties map[string]struct {
+						Type string `json:"type"`
+					} `json:"properties"`
+				} `json:"meta_fields"`
+			} `json:"properties"`
+		} `json:"mappings"`
+	}
+	if err := json.Unmarshal(data, &mapping); err != nil {
+		t.Fatalf("Unmarshal mapping: %v", err)
+	}
+	props := mapping.Mappings.Properties.MetaFields.Properties
+	if props["work_experience_years"].Type != "double" {
+		t.Errorf("mapping file work_experience_years type = %q, want double", props["work_experience_years"].Type)
+	}
+	if props["highest_degree_level"].Type != "integer" {
+		t.Errorf("mapping file highest_degree_level type = %q, want integer", props["highest_degree_level"].Type)
+	}
+}
 
 // Existing doc metadata indices get the mapping file's dynamic templates, so a
 // new string key is indexed with the long keyword limit, not ES's 256.

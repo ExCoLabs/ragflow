@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"path"
 	"ragflow/internal/dao"
@@ -52,33 +53,33 @@ const retrievalToolDescription = "This tool can be utilized for relevant content
 // accept both `query` (canonical) and `dataset_ids` / `use_kg` etc. to
 // match the Python ToolMeta field set.
 type retrievalArgs struct {
-	Query                    string         `json:"query"`
-	DatasetIDs               []string       `json:"dataset_ids,omitempty"`
-	KBIDs                    []string       `json:"kb_ids,omitempty"`
-	MemoryIDs                []string       `json:"memory_ids,omitempty"`
-	UserID                   string         `json:"user_id,omitempty"`
-	TopN                     int            `json:"top_n,omitempty"`
-	RerankCandidatesCount    int            `json:"rerank_candidates_count,omitempty"`
-	TopK                     int            `json:"top_k,omitempty"`
-	KeywordsSimilarityWeight *float64       `json:"keywords_similarity_weight,omitempty"`
-	UseKG                    bool           `json:"use_kg,omitempty"`
-	SimilarityThreshold      *float64       `json:"similarity_threshold,omitempty"`
-	RerankID                 string         `json:"rerank_id,omitempty"`
-	CrossLanguages           []string       `json:"cross_languages,omitempty"`
-	TOCEnhance               bool           `json:"toc_enhance,omitempty"`
-	MetaDataFilter           map[string]any `json:"meta_data_filter,omitempty"`
+	Query                    string         `json:"query" doc:"The keywords to search the dataset. The keywords should be the most important words/terms (including synonyms) from the original request." required:"true"`
+	DatasetIDs               []string       `json:"dataset_ids,omitempty" schema:"-"`
+	KBIDs                    []string       `json:"kb_ids,omitempty" schema:"-"`
+	MemoryIDs                []string       `json:"memory_ids,omitempty" schema:"-"`
+	UserID                   string         `json:"user_id,omitempty" schema:"-"`
+	TopN                     int            `json:"top_n,omitempty" schema:"-"`
+	RerankCandidatesCount    int            `json:"rerank_candidates_count,omitempty" schema:"-"`
+	TopK                     int            `json:"top_k,omitempty" schema:"-"`
+	KeywordsSimilarityWeight *float64       `json:"keywords_similarity_weight,omitempty" schema:"-"`
+	UseKG                    bool           `json:"use_kg,omitempty" schema:"-"`
+	SimilarityThreshold      *float64       `json:"similarity_threshold,omitempty" schema:"-"`
+	RerankID                 string         `json:"rerank_id,omitempty" schema:"-"`
+	CrossLanguages           []string       `json:"cross_languages,omitempty" schema:"-"`
+	Highlight                *bool          `json:"highlight,omitempty" schema:"-"`
+	MetaDataFilter           map[string]any `json:"meta_data_filter,omitempty" schema:"-"`
 	// ScopeDrop lets the model explicitly relax declared request-scope keys
 	// (see `relax` in the request's meta_data_filter) when strict evidence
 	// looks insufficient. Undeclared keys are ignored server-side.
-	ScopeDrop []string `json:"scope_drop,omitempty"`
+	ScopeDrop []string `json:"scope_drop,omitempty" schema:"-"`
 	// Filters are the model's explicit metadata conditions. Kept raw so a
 	// malformed value cannot fail argument parsing for tools that never
 	// declared filter_args, where it is ignored.
-	Filters json.RawMessage `json:"filters,omitempty"`
+	Filters json.RawMessage `json:"filters,omitempty" schema:"-"`
 	// Boost is the model's soft preferences, raw for the same reason.
-	Boost         json.RawMessage `json:"boost,omitempty"`
-	RetrievalFrom string          `json:"retrieval_from,omitempty"`
-	EmptyResponse string          `json:"empty_response,omitempty"`
+	Boost         json.RawMessage `json:"boost,omitempty" schema:"-"`
+	RetrievalFrom string          `json:"retrieval_from,omitempty" schema:"-"`
+	EmptyResponse string          `json:"empty_response,omitempty" schema:"-"`
 	// FilterArgs is the DSL's filter_args. Never read from model arguments:
 	// the allow-list is the tool author's.
 	FilterArgs *filterArgsConfig `json:"-"`
@@ -118,6 +119,7 @@ type chunkPayload struct {
 	Content    string  `json:"content,omitempty"`
 	DocumentID string  `json:"document_id,omitempty"`
 	Score      float64 `json:"score,omitempty"`
+	Highlight  string  `json:"highlight,omitempty"`
 }
 
 // RetrievalTool is the Retrieval tool. It validates the input
@@ -300,8 +302,8 @@ func (r *RetrievalTool) InvokableRun(ctx context.Context, argumentsInJSON string
 		AllowDenseFallback:       new(false),
 		RerankID:                 args.RerankID,
 		CrossLanguages:           append([]string(nil), args.CrossLanguages...),
-		TOCEnhance:               args.TOCEnhance,
-		MetaDataFilter:           cloneStringAnyMap(args.MetaDataFilter),
+		Highlight:                highlightEnabled(args.Highlight),
+		MetaDataFilter:           maps.Clone(args.MetaDataFilter),
 		ScopeDrop:                append([]string(nil), args.ScopeDrop...),
 		Explicit:                 explicit,
 		RetrievalFrom:            args.RetrievalFrom,
@@ -342,6 +344,7 @@ func (r *RetrievalTool) InvokableRun(ctx context.Context, argumentsInJSON string
 			Content:    c.Content,
 			DocumentID: c.DocumentID,
 			Score:      c.Score,
+			Highlight:  c.Highlight,
 		})
 	}
 	formalizedContent := renderChunks(chunks, args.Query)
@@ -561,7 +564,7 @@ func (r *RetrievalTool) mergeDefaults(args retrievalArgs) retrievalArgs {
 		args.CrossLanguages = append([]string(nil), r.defaults.CrossLanguages...)
 	}
 	if args.MetaDataFilter == nil && r.defaults.MetaDataFilter != nil {
-		args.MetaDataFilter = cloneStringAnyMap(r.defaults.MetaDataFilter)
+		args.MetaDataFilter = maps.Clone(r.defaults.MetaDataFilter)
 	}
 	if args.RetrievalFrom == "" {
 		args.RetrievalFrom = r.defaults.RetrievalFrom
@@ -572,9 +575,15 @@ func (r *RetrievalTool) mergeDefaults(args retrievalArgs) retrievalArgs {
 	if args.RetrievalFrom == "" && len(args.MemoryIDs) > 0 {
 		args.RetrievalFrom = "memory"
 	}
-	args.TOCEnhance = args.TOCEnhance || r.defaults.TOCEnhance
+	if args.Highlight == nil {
+		args.Highlight = r.defaults.Highlight
+	}
 	args.UseKG = args.UseKG || r.defaults.UseKG
 	return args
+}
+
+func highlightEnabled(value *bool) bool {
+	return value != nil && *value
 }
 
 func cloneStringAnyMap(src map[string]any) map[string]any {
@@ -692,7 +701,7 @@ func resolveRetrievalFilter(ctx context.Context, filter map[string]any) (map[str
 	}
 	state, err := runtime.GetStateFromContext(ctx)
 	if err != nil || state == nil {
-		return cloneStringAnyMap(filter), nil
+		return maps.Clone(filter), nil
 	}
 	resolved, err := resolveRetrievalValue(filter, state)
 	if err != nil {
@@ -766,10 +775,10 @@ func retrievalTenantID(ctx context.Context) string {
 	if err != nil || state == nil {
 		return ""
 	}
-	if tenantID, _ := state.Sys["tenant_id"].(string); tenantID != "" {
+	if tenantID, _ := state.GetSysString("tenant_id"); tenantID != "" {
 		return tenantID
 	}
-	userID, _ := state.Sys["user_id"].(string)
+	userID, _ := state.GetSysString("user_id")
 	return userID
 }
 

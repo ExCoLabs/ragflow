@@ -1,0 +1,14 @@
+{
+  "name": "SystemOne",
+  "rank": 986,
+  "url": {
+    "default": ""
+  },
+  "url_suffix": {
+    "decision": "systemone",
+    "models": "models",
+    "embedding": "embeddings"
+  },
+  "class": "local",
+  "models": []
+}

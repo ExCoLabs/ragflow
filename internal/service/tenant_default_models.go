@@ -27,6 +27,7 @@ import (
 
 	"ragflow/internal/common"
 	"ragflow/internal/dao"
+	"ragflow/internal/permission"
 	"ragflow/internal/server/config"
 )
 
@@ -43,23 +44,35 @@ type userLLMInstance struct {
 
 // ProvisionDefaultModels gives the tenant owned by userID the provider,
 // instance(s) and models of the `user_default_llm` config and makes the
-// configured default models the tenant defaults. It is idempotent: existing
+// configured default models the owner's defaults. It is idempotent: existing
 // providers, instances and models are reused.
 func ProvisionDefaultModels(ctx context.Context, userID string, cfg config.UserDefaultLLMConfig) error {
 	if len(cfg.Models) == 0 {
 		return nil
 	}
+	owned, err := dao.NewUserTenantDAO().GetByUserIDAndRole(ctx, dao.DB, userID, "owner")
+	if err != nil || len(owned) == 0 {
+		return fmt.Errorf("user has no tenant: %w", err)
+	}
+	tenantID := owned[0].TenantID
+	// Provider and default-model APIs act for the user and active tenant in
+	// ctx; registration and SSO login run before any request identity exists.
+	ctx = permission.WithIdentity(ctx, userID, tenantID)
+
 	instances, defaults := planUserLLMInstances(cfg)
 	providers := NewModelProviderService()
 	var errs []error
 	for _, inst := range instances {
-		if err := ensureUserLLMInstance(ctx, providers, userID, inst); err != nil {
+		if err := ensureUserLLMInstance(ctx, providers, userID, tenantID, inst); err != nil {
 			errs = append(errs, fmt.Errorf("%s/%s: %w", inst.factory, inst.name, err))
 		}
 	}
-	tenants := NewTenantService()
+	memberships := NewUserTenantService()
 	for _, d := range defaults {
-		if err := tenants.SetTenantDefaultModels(ctx, userID, d.factory, d.instance, d.name, d.typ, ""); err != nil {
+		_, err := memberships.SetModelSettings(ctx, &SetModelSettingsRequest{DefaultModel: &DefaultModelSelection{
+			ModelProvider: d.factory, ModelInstance: d.instance, ModelName: d.name, ModelType: d.typ,
+		}})
+		if err != nil {
 			errs = append(errs, fmt.Errorf("default %s model %s: %w", d.typ, d.name, err))
 		}
 	}
@@ -125,21 +138,17 @@ func planUserLLMInstances(cfg config.UserDefaultLLMConfig) ([]*userLLMInstance, 
 	return instances, defaults
 }
 
-func ensureUserLLMInstance(ctx context.Context, providers *ModelProviderService, userID string, inst *userLLMInstance) error {
-	if _, err := providers.AddModelProvider(ctx, inst.factory, userID); err != nil {
+func ensureUserLLMInstance(ctx context.Context, providers *ModelProviderService, userID, tenantID string, inst *userLLMInstance) error {
+	if _, err := providers.AddModelProvider(ctx, inst.factory); err != nil {
 		return fmt.Errorf("add provider: %w", err)
 	}
-	owned, err := dao.NewUserTenantDAO().GetByUserIDAndRole(ctx, dao.DB, userID, "owner")
-	if err != nil || len(owned) == 0 {
-		return fmt.Errorf("user has no tenant: %w", err)
-	}
-	provider, err := providers.modelProviderDAO.GetByTenantIDAndProviderName(ctx, dao.DB, owned[0].TenantID, inst.factory)
+	provider, err := providers.modelProviderDAO.GetByTenantIDAndUserIDAndProviderName(ctx, dao.DB, tenantID, userID, inst.factory)
 	if err != nil {
 		return err
 	}
 	_, err = providers.modelInstanceDAO.GetByProviderIDAndInstanceName(ctx, dao.DB, provider.ID, inst.name)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		if _, err := providers.CreateProviderInstance(ctx, inst.factory, inst.name, inst.apiKey, inst.baseURL, "", userID, inst.models); err != nil {
+		if _, err := providers.CreateProviderInstance(ctx, inst.factory, inst.name, inst.apiKey, inst.baseURL, "", inst.models); err != nil {
 			return fmt.Errorf("create instance: %w", err)
 		}
 		return nil
@@ -155,7 +164,7 @@ func ensureUserLLMInstance(ctx context.Context, providers *ModelProviderService,
 			ModelTypes:   m.ModelTypes,
 			MaxTokens:    m.MaxTokens,
 			Extra:        m.Extra,
-		}, userID)
+		})
 		if err != nil && code != common.CodeConflict {
 			return fmt.Errorf("add model %s: %w", m.ModelName, err)
 		}
