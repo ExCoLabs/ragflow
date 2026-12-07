@@ -199,9 +199,11 @@ func (s *RetrievalService) Retrieval(ctx context.Context, req *RetrievalRequest)
 	if req.Question == "" {
 		return &RetrievalResult{Chunks: []map[string]interface{}{}, DocAggs: []map[string]interface{}{}, Total: 0}, nil
 	}
-	if !req.DocumentPermissionsChecked && permission.UserIDFromContext(ctx) != "" && len(req.KbIDs) > 0 && len(req.DocIDs) == 0 {
-		// Whole datasets readable: no doc_id filter, as before the per-document ACL.
-		// Listing every ID instead cost ~16 s per query on a 365k-document dataset.
+	if !req.DocumentPermissionsChecked && permission.UserIDFromContext(ctx) != "" && len(req.KbIDs) > 0 {
+		// Whole datasets readable: no per-document ACL pass, as before it existed.
+		// Listing every ID cost ~16 s per query on a 365k-document dataset, and
+		// re-checking a metadata scope's ~30k candidates ~250 ms. The search stays
+		// bound to req.KbIDs (kb_id filter), so candidates elsewhere match nothing.
 		allReadable, err := permission.AllDocumentsReadable(ctx, dao.DB, req.KbIDs)
 		if err != nil {
 			return nil, fmt.Errorf("resolve readable documents: %w", err)
