@@ -93,14 +93,14 @@ func applyVllmCompatibleThinking(reqBody map[string]interface{}, modelName strin
 		return
 	}
 
-	if config == nil || config.Thinking == nil {
+	// Chats default to Thinking=false (#22403); generic OpenAI-compatible
+	// endpoints (OVH: Mistral, gpt-oss, Llama) reject an unknown "thinking"
+	// field, so only an explicit opt-in sends it.
+	if config == nil || config.Thinking == nil || !*config.Thinking {
+		delete(reqBody, "thinking")
 		return
 	}
-	thinkingType := "disabled"
-	if *config.Thinking {
-		thinkingType = "enabled"
-	}
-	reqBody["thinking"] = map[string]interface{}{"type": thinkingType}
+	reqBody["thinking"] = map[string]interface{}{"type": "enabled"}
 }
 
 // ChatWithMessages sends multiple messages with roles and returns response
