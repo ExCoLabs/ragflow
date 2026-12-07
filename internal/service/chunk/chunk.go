@@ -281,16 +281,29 @@ func (s *ChunkService) RetrievalTest(ctx context.Context, req *service.Retrieval
 
 	// Apply meta_data_filter to get filtered doc_ids (filter by metadata before retrieval)
 	candidateDocIDs, datasetProductIDs := nlp.SplitRetrievalDocIDs([]string(req.Datasets), req.DocIDs)
-	docIDs, getErr := service.ListReadableDocumentIDs(ctx, []string(req.Datasets), candidateDocIDs)
-	if getErr != nil {
-		return nil, fmt.Errorf("failed to resolve readable documents: %w", getErr)
+	// docScoped=false: whole datasets readable and nothing selected, so no
+	// doc_id filter (see dataset.SearchDatasets); an empty scoped list means none.
+	var docIDs []string
+	docScoped := true
+	if candidateDocIDs == nil {
+		allReadable, err := service.AllDocumentsReadable(ctx, []string(req.Datasets))
+		if err != nil {
+			return nil, fmt.Errorf("failed to resolve readable documents: %w", err)
+		}
+		docScoped = !allReadable
 	}
-	if len(docIDs) == 0 && len(datasetProductIDs) == 0 {
+	if docScoped {
+		docIDs, getErr = service.ListReadableDocumentIDs(ctx, []string(req.Datasets), candidateDocIDs)
+		if getErr != nil {
+			return nil, fmt.Errorf("failed to resolve readable documents: %w", getErr)
+		}
+	}
+	if docScoped && len(docIDs) == 0 && len(datasetProductIDs) == 0 {
 		emptyLabels := map[string]float64{}
 		return &service.RetrievalTestResponse{Chunks: []map[string]interface{}{}, DocAggs: []map[string]interface{}{}, Labels: &emptyLabels, Total: 0}, nil
 	}
 	var chunkMeta *common.ChunkMetaScope
-	if filter != nil && len(docIDs) > 0 {
+	if filter != nil && (!docScoped || len(docIDs) > 0) {
 		common.Info("metadata filter conditions", zap.Any("filter", filter))
 		// Chunk-level metadata applies when every dataset opted in and
 		// was backfilled; otherwise this is the doc-id path unchanged.
@@ -302,14 +315,15 @@ func (s *ChunkService) RetrievalTest(ctx context.Context, req *service.Retrieval
 		// unfiltered rather than scoping to nothing.
 		if scope.DocIDs != nil {
 			docIDs = scope.DocIDs
+			docScoped = true
 		}
 		chunkMeta = scope.ChunkMeta
 		common.Info("ApplyMetaDataScope result", zap.Int("docIDs", len(docIDs)), zap.Bool("chunkMeta", chunkMeta != nil))
 	}
-	for _, datasetProductID := range datasetProductIDs {
-		docIDs = append(docIDs, datasetProductID)
+	if docScoped {
+		docIDs = append(docIDs, datasetProductIDs...)
 	}
-	if len(docIDs) == 0 {
+	if docScoped && len(docIDs) == 0 {
 		emptyLabels := map[string]float64{}
 		return &service.RetrievalTestResponse{Chunks: []map[string]interface{}{}, DocAggs: []map[string]interface{}{}, Labels: &emptyLabels, Total: 0}, nil
 	}
