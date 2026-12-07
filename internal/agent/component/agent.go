@@ -1008,6 +1008,15 @@ func emitAgentModelStreams(ctx context.Context, future react.MessageFuture, cite
 	return done
 }
 
+// toolCallMemoryEnv=0 skips addToolCallMemory: one more LLM call after every
+// Agent run (coordinator and each sub-agent), on the agent's own possibly
+// thinking model, uncapped, whose summary no prompt reads back.
+const toolCallMemoryEnv = "RAGFLOW_AGENT_TOOL_CALL_MEMORY"
+
+func toolCallMemoryEnabled() bool {
+	return strings.TrimSpace(os.Getenv(toolCallMemoryEnv)) != "0"
+}
+
 // addToolCallMemory summarizes the tool calls observed in msg via
 // a small LLM call and returns a one-line history entry. Mirrors
 // Python's `add_memory(user, assist, func_name, params, results,
@@ -2496,7 +2505,7 @@ func (c *AgentComponent) invokeNow(ctx context.Context, db *gorm.DB, inputs map[
 	// completes, summarize the tool calls via an LLM and append to
 	// the canvas state's Memory. Conversation History is reserved for
 	// actual user/assistant turns maintained by the canvas service.
-	if err == nil && msg != nil {
+	if toolCallMemoryEnabled() && err == nil && msg != nil {
 		if state, sErr := runtime.GetStateFromContext(ctx); sErr == nil && state != nil {
 			if summary, sErr2 := addToolCallMemory(ctx, db, p, msg); sErr2 == nil && summary != "" {
 				state.AppendMemory(p.UserPrompt, msg.Content, summary)
