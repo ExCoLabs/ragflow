@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"math"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 )
@@ -27,8 +28,24 @@ import (
 const (
 	DefaultPage     = 1
 	DefaultPageSize = 30
-	MaxPageSize     = 100
 )
+
+// MaxPageSizeEnv raises the list page_size cap for deployments whose clients
+// page with more than upstream's 100.
+const MaxPageSizeEnv = "RAGFLOW_API_MAX_PAGE_SIZE"
+
+const defaultMaxPageSize = 100
+
+// MaxPageSize caps page_size on every list endpoint.
+var MaxPageSize = maxPageSizeFromEnv(os.Getenv(MaxPageSizeEnv))
+
+func maxPageSizeFromEnv(value string) int {
+	size, err := strconv.Atoi(strings.TrimSpace(value))
+	if err != nil || size < defaultMaxPageSize {
+		return defaultMaxPageSize
+	}
+	return size
+}
 
 // ParsePagination parses REST list parameters. Only omitted parameters use defaults.
 func ParsePagination(query url.Values) (int, int, error) {
