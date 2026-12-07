@@ -17,6 +17,7 @@
 package mcpclient
 
 import (
+	"net"
 	"context"
 	"encoding/json"
 	"errors"
@@ -93,8 +94,9 @@ func CallTool(ctx context.Context, opts CallOptions) (*CallResult, error) {
 		return nil, headerErr
 	}
 	// The private-host allowlist also permits http:// endpoints; never send
-	// configured credential headers in cleartext.
-	if len(headers) > 0 {
+	// configured credential headers in cleartext, except to a private address
+	// the operator opted into (archa: navigo-mcp/files-mcp on the compose network).
+	if len(headers) > 0 && !(opts.AllowPrivateHosts && isPrivateAddress(resolvedIP)) {
 		if u, perr := url.Parse(opts.URL); perr == nil && u.Scheme == "http" {
 			return nil, errors.New("MCP refuses to send credential headers over cleartext http")
 		}
@@ -207,4 +209,9 @@ func parseCallResult(raw json.RawMessage) (*CallResult, error) {
 		}
 	}
 	return out, nil
+}
+
+func isPrivateAddress(ip string) bool {
+	addr := net.ParseIP(ip)
+	return addr != nil && (addr.IsPrivate() || addr.IsLoopback())
 }
