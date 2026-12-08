@@ -225,7 +225,7 @@ func (s *MetadataService) DeclaredMetadataFields(ctx context.Context, kbIDs []st
 // UnlistedMetaKeys are the keys kbIDs declare listed=false: value aggregations
 // leave them out, and writes keep their list items whole.
 func (s *MetadataService) UnlistedMetaKeys(ctx context.Context, kbIDs []string) []string {
-	if s.kbDAO == nil {
+	if s == nil || s.kbDAO == nil {
 		return nil
 	}
 	fields, err := s.DeclaredMetadataFields(ctx, kbIDs)
