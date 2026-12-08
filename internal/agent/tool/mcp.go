@@ -166,7 +166,7 @@ func (m *MCPToolAdapter) InvokableRun(ctx context.Context, argumentsInJSON strin
 	res, err := mcpclient.CallTool(ctx, mcpclient.CallOptions{
 		URL:               m.serverURL,
 		ServerType:        m.serverType,
-		Variables:         m.variables,
+		Variables:         withRequestScope(ctx, m.variables),
 		Headers:           m.headers,
 		ToolName:          m.mcpTool.Name,
 		Arguments:         argsJSON,
@@ -188,6 +188,17 @@ func (m *MCPToolAdapter) InvokableRun(ctx context.Context, argumentsInJSON strin
 	}
 	recordMCPDocumentReferences(ctx, m.mcpTool.Name, res.Text)
 	return res.Text, nil
+}
+
+// withRequestScope adds this turn's scope as ${sys_request_scope}; the
+// adapter's variables are shared by every turn, so they are copied.
+func withRequestScope(ctx context.Context, vars map[string]string) map[string]string {
+	out := make(map[string]string, len(vars)+1)
+	for k, v := range vars {
+		out[k] = v
+	}
+	out["sys_request_scope"] = runtime.RequestScopeFromContext(ctx).HeaderValue()
+	return out
 }
 
 // MCPToolError is a tool-level failure the MCP server reported itself

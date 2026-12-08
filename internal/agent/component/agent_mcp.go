@@ -113,6 +113,7 @@ func buildAgentMCPTools(ctx context.Context, db *gorm.DB, raw any, timeout time.
 		}
 		// Lets a server's header templates (e.g. ${sys_session_id}) tell the MCP
 		// server which run and user a call belongs to; each call is its own MCP session.
+		// ${sys_request_scope} is added per call (tool.withRequestScope).
 		sessionID, _ := state.Sys["session_id"].(string)
 		variables["sys_user_id"] = userID
 		variables["sys_canvas_id"] = canvasID

@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"reflect"
 	"strings"
@@ -188,5 +189,29 @@ func TestRequestScopeRelaxChangesFingerprint(t *testing.T) {
 	b := mustRequestScope(t, `{"method":"manual","dataset_ids":["kb"],"manual":[{"key":"project_id","op":"in","value":["2018_055"]},{"key":"flow","op":"in","value":["in"]}],"relax":["flow"]}`)
 	if a.Fingerprint() == b.Fingerprint() {
 		t.Fatal("relax policy must be part of the session scope boundary")
+	}
+}
+
+// HeaderValue carries only the hard bounds: a relaxable key may be dropped by
+// retrieval, so an MCP server must not treat it as a ceiling.
+func TestRequestScopeHeaderValue(t *testing.T) {
+	if got := (*RequestScope)(nil).HeaderValue(); got != "" {
+		t.Fatalf("nil scope header = %q", got)
+	}
+	scope := mustRequestScope(t, `{"method":"manual","dataset_ids":["kb"],"relax":["phase"],"manual":[{"key":"phase","op":"in","value":["sp"]},{"key":"path_scope","op":"in","value":["2018_055 nst/03 sp/","2018_055 nst/x.pdf"]}]}`)
+	raw, err := base64.RawURLEncoding.DecodeString(scope.HeaderValue())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{
+		"dataset_ids": []any{"kb"},
+		"manual":      []any{map[string]any{"key": "path_scope", "op": "in", "value": []any{"2018_055 nst/03 sp/", "2018_055 nst/x.pdf"}}},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("header scope = %#v, want %#v", got, want)
 	}
 }

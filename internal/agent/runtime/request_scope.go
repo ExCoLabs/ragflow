@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -259,6 +260,25 @@ func (s *RequestScope) Filter() map[string]any {
 		conditions = append(conditions, condition.filterCondition())
 	}
 	return map[string]any{"method": "manual", "logic": "and", "manual": conditions}
+}
+
+// HeaderValue is the scope's hard bounds (dataset ids and every condition no
+// relax level drops) as unpadded base64url JSON, for MCP header templates
+// (${sys_request_scope}): servers outside RAGflow's filters, e.g. one reading
+// a file share, enforce it themselves. "" without filters.
+func (s *RequestScope) HeaderValue() string {
+	if !s.HasFilters() {
+		return ""
+	}
+	manual := []any{}
+	if floor := s.FloorFilter(); floor != nil {
+		manual = floor["manual"].([]any)
+	}
+	raw, err := json.Marshal(map[string]any{"dataset_ids": s.datasets, "manual": manual})
+	if err != nil {
+		return ""
+	}
+	return base64.RawURLEncoding.EncodeToString(raw)
 }
 
 func (s *RequestScope) Fingerprint() string {

@@ -560,3 +560,46 @@ func mcpLoopbackOverride(t *testing.T) func() {
 	}
 	return func() { common.LookupHost = orig }
 }
+
+// A server's header template ${sys_request_scope} receives this turn's scope,
+// and an empty value when the turn has none.
+func TestMCPToolAdapter_RequestScopeHeader(t *testing.T) {
+	defer mcpLoopbackOverride(t)()
+	var seen []string
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var req struct {
+			Method string `json:"method"`
+		}
+		_ = json.Unmarshal(body, &req)
+		w.Header().Set("Content-Type", "application/json")
+		switch req.Method {
+		case "initialize":
+			w.Header().Set("Mcp-Session-Id", "s")
+			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":0,"result":{}}`))
+		case "tools/call":
+			seen = append(seen, r.Header.Get("X-Request-Scope"))
+			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"ok"}]}}`))
+		default:
+			w.WriteHeader(http.StatusAccepted)
+		}
+	}))
+	defer srv.Close()
+	a := NewMCPToolAdapterWithOptions(mcpclient.Tool{Name: "list_dir"}, mcpclient.CallOptions{
+		URL: srv.URL, Headers: map[string]string{"X-Request-Scope": "${sys_request_scope}"},
+		Variables: map[string]string{"sys_request_scope": "stale"}, Timeout: 2 * time.Second, HTTPClient: srv.Client(),
+	})
+	scope, err := runtime.ParseRequestScope([]byte(`{"method":"manual","dataset_ids":["kb"],"manual":[{"key":"path_scope","op":"in","value":["a/"]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.InvokableRun(runtime.WithRequestScope(t.Context(), scope), `{}`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.InvokableRun(t.Context(), `{}`); err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) != 2 || seen[0] != scope.HeaderValue() || seen[1] != "" {
+		t.Fatalf("X-Request-Scope = %q, want [%q, \"\"]", seen, scope.HeaderValue())
+	}
+}
