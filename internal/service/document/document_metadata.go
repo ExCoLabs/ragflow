@@ -13,6 +13,7 @@ import (
 	"ragflow/internal/service/datasetversion"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -58,7 +59,7 @@ func (s *DocumentService) SetDocumentMetadata(ctx context.Context, docID string,
 		return fmt.Errorf("failed to ensure metadata store: %w", err)
 	}
 
-	meta = splitCombinedDocumentMetadataValues(meta)
+	meta = splitCombinedDocumentMetadataValues(meta, s.metadataSvc.UnlistedMetaKeys(ctx, []string{doc.KbID}))
 	if err = s.docEngine.UpdateMetadata(ctx, docID, doc.KbID, meta, tenantID); err != nil {
 		return fmt.Errorf("failed to update metadata: %w", err)
 	}
@@ -631,7 +632,7 @@ func (s *DocumentService) writeDocumentMetadataStore(ctx context.Context, doc *e
 		return nil
 	}
 	if err := s.docEngine.UpdateMetadata(ctx, doc.ID, doc.KbID,
-		splitCombinedDocumentMetadataValues(meta), tenantID); err != nil {
+		splitCombinedDocumentMetadataValues(meta, s.metadataSvc.UnlistedMetaKeys(ctx, []string{doc.KbID})), tenantID); err != nil {
 		return fmt.Errorf("failed to update metadata: %w", err)
 	}
 	return nil
@@ -958,12 +959,19 @@ func cloneDocumentMetadata(meta map[string]interface{}) map[string]interface{} {
 	return cloned
 }
 
-func splitCombinedDocumentMetadataValues(meta map[string]any) map[string]any {
+// splitCombinedDocumentMetadataValues splits "a, b" list items into separate
+// values, except for keep: a listed=false key holds free text such as a file
+// path, where a comma is part of the value.
+func splitCombinedDocumentMetadataValues(meta map[string]any, keep []string) map[string]any {
 	if len(meta) == 0 {
 		return meta
 	}
 	out := make(map[string]any, len(meta))
 	for key, value := range meta {
+		if slices.Contains(keep, key) {
+			out[key] = value
+			continue
+		}
 		switch typed := value.(type) {
 		case []interface{}:
 			out[key] = splitCombinedDocumentMetadataList(typed)

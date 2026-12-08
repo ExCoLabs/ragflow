@@ -117,7 +117,7 @@ func TestSplitCombinedDocumentMetadataValues(t *testing.T) {
 		"year":      2026,
 	}
 
-	got := splitCombinedDocumentMetadataValues(meta)
+	got := splitCombinedDocumentMetadataValues(meta, nil)
 	characters, ok := got["character"].([]interface{})
 	if !ok {
 		t.Fatalf("character has unexpected type: %T", got["character"])
@@ -191,5 +191,19 @@ func TestAggregateMetadata(t *testing.T) {
 	}
 	if counts["bob"] != 1 {
 		t.Errorf("bob count = %d, want 1", counts["bob"])
+	}
+}
+
+func TestSplitCombinedDocumentMetadataValuesKeepsUnlistedKeys(t *testing.T) {
+	paths := []interface{}{"P/2024-10-17 SO-205,206_rev.01/a.pdf", "P/b; c.pdf"}
+	got := splitCombinedDocumentMetadataValues(map[string]interface{}{
+		"path": paths,
+		"tag":  []interface{}{"x,y"},
+	}, []string{"path"})
+	if !reflect.DeepEqual(got["path"], paths) {
+		t.Fatalf("path split: %#v", got["path"])
+	}
+	if !reflect.DeepEqual(got["tag"], []interface{}{"x", "y"}) {
+		t.Fatalf("tag not split: %#v", got["tag"])
 	}
 }
