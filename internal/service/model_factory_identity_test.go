@@ -140,3 +140,26 @@ func TestModelFactoryCompositeSelectsRequestedType(t *testing.T) {
 		}
 	}
 }
+
+func TestModelFactoryMemberWithoutDefaultUsesOwnerDefault(t *testing.T) {
+	db := setupModelProviderServiceTestDB(t)
+	useModelProviderServiceTestDB(t, db)
+	seedModelProviderServiceScope(t, db)
+	if err := db.Model(&entity.UserTenant{}).Where("id = ?", "user-tenant-1").Updates(map[string]interface{}{"llm_id": "gpt-test@default@OpenAI", "tenant_llm_id": "model-1"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	activeStatus := "1"
+	if err := db.Create(&entity.UserTenant{ID: "user-tenant-member", UserID: "user-2", TenantID: "user-1", Role: "normal", InvitedBy: "user-1", Status: &activeStatus}).Error; err != nil {
+		t.Fatal(err)
+	}
+	ref, err := NewModelFactory().defaultModelReference(serviceTestContext(t, "user-2", "user-1"), entity.ModelTypeChat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ref != "model-1" {
+		t.Fatalf("ref = %q, want owner default model-1", ref)
+	}
+	if _, err := NewModelFactory().defaultModelReference(serviceTestContext(t, "user-2", "user-1"), entity.ModelTypeRerank); !errors.Is(err, ErrNoDefaultModel) {
+		t.Fatalf("rerank err = %v, want ErrNoDefaultModel", err)
+	}
+}
