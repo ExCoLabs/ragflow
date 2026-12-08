@@ -671,7 +671,28 @@ func (f *ModelFactory) defaultModelReference(ctx context.Context, modelType enti
 	if ref := strings.TrimSpace(refs[modelType]); ref != "" {
 		return ref, nil
 	}
+	if ref := f.ownerDefaultModelReference(ctx, tenantID, membership, modelType); ref != "" {
+		return ref, nil
+	}
 	return "", fmt.Errorf("no default %s model is set: %w", modelType, ErrNoDefaultModel)
+}
+
+// ownerDefaultModelReference falls back to the tenant owner's default for a
+// member that never picked one: invited members get empty defaults, so a
+// team canvas or dataset owned by the tenant would otherwise fail for them.
+func (f *ModelFactory) ownerDefaultModelReference(ctx context.Context, tenantID string, membership *entity.UserTenant, modelType entity.ModelType) string {
+	if membership == nil || membership.Role == "owner" {
+		return ""
+	}
+	owner, err := f.tenantOwnerMembership(ctx, tenantID)
+	if err != nil {
+		return ""
+	}
+	refs, err := defaultModelReferences(ctx, owner)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(refs[modelType])
 }
 
 func defaultModelReferences(ctx context.Context, membership *entity.UserTenant) (map[entity.ModelType]string, error) {
