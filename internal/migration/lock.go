@@ -27,7 +27,8 @@ func withMigrationLock(ctx context.Context, db *gorm.DB, run func(*gorm.DB) erro
 			return run(tx)
 		})
 	case "mysql":
-		const name = "CONCAT('ragflow:migrate:', MD5(DATABASE()))"
+		// MySQL 9.x removed MD5() and SHA1(); SHA2 keeps the name under GET_LOCK's 64 chars.
+		const name = "CONCAT('ragflow:migrate:', LEFT(SHA2(DATABASE(), 256), 32))"
 		lock = "SELECT GET_LOCK(" + name + ", 0)"
 		unlock = "SELECT RELEASE_LOCK(" + name + ")"
 	case "postgres":
