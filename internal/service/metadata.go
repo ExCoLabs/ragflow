@@ -222,10 +222,10 @@ func (s *MetadataService) DeclaredMetadataFields(ctx context.Context, kbIDs []st
 	return out, nil
 }
 
-// unlistedMetaKeys are the keys kbIDs declare listed=false: value aggregations
-// leave them out.
-func (s *MetadataService) unlistedMetaKeys(ctx context.Context, kbIDs []string) []string {
-	if s.kbDAO == nil {
+// UnlistedMetaKeys are the keys kbIDs declare listed=false: value aggregations
+// leave them out, and writes keep their list items whole.
+func (s *MetadataService) UnlistedMetaKeys(ctx context.Context, kbIDs []string) []string {
+	if s == nil || s.kbDAO == nil {
 		return nil
 	}
 	fields, err := s.DeclaredMetadataFields(ctx, kbIDs)
@@ -356,7 +356,7 @@ func (s *MetadataService) GetMetadataFacets(ctx context.Context, kbID string, do
 	if err != nil {
 		return nil, 0, false, err
 	}
-	facets, carrying, err := provider.MetaFacets(ctx, tenantID, kbID, docIDs, s.unlistedMetaKeys(ctx, []string{kbID}))
+	facets, carrying, err := provider.MetaFacets(ctx, tenantID, kbID, docIDs, s.UnlistedMetaKeys(ctx, []string{kbID}))
 	if errors.Is(err, types.ErrMetaValueSpaceIncomplete) {
 		common.Warn("metadata facets came back incomplete; counting the documents instead", zap.String("kb_id", kbID), zap.Error(err))
 		return nil, 0, false, nil
@@ -407,7 +407,7 @@ func (s *MetadataService) GetMetaValueSpaceByKBs(ctx context.Context, kbIDs []st
 		return nil, err
 	}
 	merged := make(map[string]map[string]struct{})
-	unlisted := s.unlistedMetaKeys(ctx, kbIDs)
+	unlisted := s.UnlistedMetaKeys(ctx, kbIDs)
 	for _, group := range groups {
 		space, err := provider.MetaValueSpace(ctx, group.TenantID, group.KBIDs, unlisted)
 		if err != nil {
@@ -498,7 +498,7 @@ func (s *MetadataService) GetMetaValueCountsByKBs(ctx context.Context, kbIDs, ke
 	if err != nil {
 		return nil, err
 	}
-	unlisted := s.unlistedMetaKeys(ctx, kbIDs)
+	unlisted := s.UnlistedMetaKeys(ctx, kbIDs)
 	for _, group := range groups {
 		rows, err := provider.MetaValueCounts(ctx, group.TenantID, group.KBIDs, docIDs, unlisted)
 		if err != nil {
