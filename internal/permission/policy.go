@@ -186,6 +186,14 @@ func (p *communityPolicy) QueryScope(ctx context.Context, query ScopeQuery) (Que
 		if err := p.CheckResource(ctx, query.Parent, OperationRead); err != nil {
 			return QueryScope{}, true, err
 		}
+		// Without this the checker enumerates and checks every document of the
+		// dataset per request: the document list took ~20 s on a 365k-doc dataset.
+		if query.Operation == OperationRead {
+			scope, supported, err := p.documentReadScope(ctx, []string{strings.TrimSpace(query.Parent.ID)})
+			if err != nil || supported {
+				return scope, true, err
+			}
+		}
 		return QueryScope{}, false, nil
 	}
 	if query.Kind != ResourceKindDataset || query.Operation != OperationRead || query.Parent.ID != "" || query.Parent.Kind != "" || query.Entry != nil {

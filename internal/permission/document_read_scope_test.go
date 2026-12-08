@@ -92,6 +92,21 @@ func TestDocumentReadScopeMatchesPerDocumentEvaluation(t *testing.T) {
 				t.Errorf("%s on %s: SQL scope %v, per-document evaluation %v", user, dataset.ID, got, want)
 			}
 
+			// The document list asks the checker for a query scope of the dataset's documents.
+			listScope, listErr := checker.QueryScope(ctx, ScopeQuery{Kind: ResourceKindDocument, Parent: ResourceRef{Kind: ResourceKindDataset, ID: dataset.ID}, Operation: OperationRead})
+			if (wantErr == nil) != (listErr == nil) {
+				t.Errorf("%s on %s: list scope error %v, per-document evaluation %v", user, dataset.ID, listErr, wantErr)
+			} else if listErr == nil {
+				var listed []string
+				if err := listScope.Apply(db.Table("document").Where("document.kb_id = ? AND document.status = ?", dataset.ID, valid)).
+					Order("document.id").Pluck("document.id", &listed).Error; err != nil {
+					t.Fatalf("list scope query: %v", err)
+				}
+				if !slices.Equal(listed, want) {
+					t.Errorf("%s on %s: list scope %v, per-document evaluation %v", user, dataset.ID, listed, want)
+				}
+			}
+
 			all, err := AllDocumentsReadable(ctx, db, []string{dataset.ID})
 			if wantErr != nil {
 				if err == nil {
