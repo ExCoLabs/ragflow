@@ -73,13 +73,20 @@ func (dao *IngestionTaskLogDAO) LatestEventsByPipelineLogIDs(ctx context.Context
 	if len(pipelineLogIDs) == 0 {
 		return map[string]*entity.IngestionTaskLog{}, nil
 	}
-	latestIDs := db.WithContext(ctx).Model(&entity.IngestionTaskLog{}).
-		Select("MAX(id)").
+	// Two queries on purpose: MySQL cannot semijoin `id IN (SELECT MAX(id) ... GROUP BY)`
+	// and scans the whole table for the outer query (~4 s per call at 6.8M rows).
+	var latestIDs []int64
+	if err := db.WithContext(ctx).Model(&entity.IngestionTaskLog{}).
 		Where("pipeline_log_id IN ?", pipelineLogIDs).
-		Group("pipeline_log_id")
-	var events []*entity.IngestionTaskLog
-	if err := db.WithContext(ctx).Where("id IN (?)", latestIDs).Find(&events).Error; err != nil {
+		Group("pipeline_log_id").
+		Pluck("MAX(id)", &latestIDs).Error; err != nil {
 		return nil, err
+	}
+	var events []*entity.IngestionTaskLog
+	if len(latestIDs) > 0 {
+		if err := db.WithContext(ctx).Where("id IN ?", latestIDs).Find(&events).Error; err != nil {
+			return nil, err
+		}
 	}
 	result := make(map[string]*entity.IngestionTaskLog, len(events))
 	for _, event := range events {
@@ -210,21 +217,26 @@ type TaskProgress struct {
 // Detailed messages and terminal/system events deliberately do not affect a
 // component's latest lifecycle state.
 func (dao *IngestionTaskLogDAO) AggregateProgressByPipelineLogID(ctx context.Context, db *gorm.DB, pipelineLogID string, total int) (*TaskProgress, error) {
-	latestIDs := db.WithContext(ctx).Model(&entity.IngestionTaskLog{}).
-		Select("MAX(id)").
+	// Two queries, see LatestEventsByPipelineLogIDs.
+	var latestIDs []int64
+	if err := db.WithContext(ctx).Model(&entity.IngestionTaskLog{}).
 		Where("pipeline_log_id = ? AND event_type = ? AND component <> ?", pipelineLogID, EventTypeLifecycle, "").
-		Group("component")
+		Group("component").
+		Pluck("MAX(id)", &latestIDs).Error; err != nil {
+		return nil, err
+	}
 
 	type phaseRow struct {
 		Phase int
 	}
 	var rows []phaseRow
-	err := db.WithContext(ctx).Model(&entity.IngestionTaskLog{}).
-		Select("phase").
-		Where("id IN (?)", latestIDs).
-		Scan(&rows).Error
-	if err != nil {
-		return nil, err
+	if len(latestIDs) > 0 {
+		if err := db.WithContext(ctx).Model(&entity.IngestionTaskLog{}).
+			Select("phase").
+			Where("id IN ?", latestIDs).
+			Scan(&rows).Error; err != nil {
+			return nil, err
+		}
 	}
 
 	progress := &TaskProgress{Total: total}
