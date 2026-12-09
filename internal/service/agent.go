@@ -2543,13 +2543,24 @@ func (s *AgentService) buildRunFunc(canvasID string, versionRow *entity.UserCanv
 			// Only used for ParseAgentUploads (read-only); nil DocRemover means
 			// this FileService MUST NOT be used for DeleteFiles.
 			fileSvc := file.NewFileService(nil)
-			files, ferr := fileSvc.ParseAgentUploads(ctx, rawFiles, beginLayoutRecognize(c))
+			var files []string
+			var uploads []map[string]interface{}
+			var ferr error
+			if reference, extensions := beginUploadReference(c); reference != "" {
+				files, uploads, ferr = fileSvc.ReferenceAgentUploads(ctx, rawFiles, reference, extensions, beginLayoutRecognize(c))
+			} else {
+				files, ferr = fileSvc.ParseAgentUploads(ctx, rawFiles, beginLayoutRecognize(c))
+			}
 			if ferr != nil {
 				s.markAgentSessionFailed(ctx2, canvasID, sessionID, "parse files: "+ferr.Error())
 				s.markRunFailed(ctx2, runID, "parse files: "+ferr.Error())
 				return nil, fmt.Errorf("parse agent files: %w", ferr)
 			}
 			state.SetSys("files", files)
+			state.SetSys("uploads", uploads)
+		} else {
+			// A restored session must not hand the previous turn's uploads to this one's tools.
+			state.SetSys("uploads", nil)
 		}
 		state.IncrementConversationTurns()
 		ctx2 = runtime.WithState(ctx2, state)
@@ -2837,6 +2848,31 @@ func (s *AgentService) buildRunFunc(canvasID string, versionRow *entity.UserCanv
 		s.markRunSucceeded(ctx2, runID)
 		return state, nil
 	}
+}
+
+// beginUploadReference is Begin's upload_reference and upload_reference_extensions: uploads of
+// those types are not parsed into the prompt; each becomes the reference text ({name}, {size})
+// and the agent's tools read the file themselves.
+func beginUploadReference(c *canvas.Canvas) (string, []string) {
+	if c == nil {
+		return "", nil
+	}
+	for _, comp := range c.Components {
+		if !strings.EqualFold(comp.Obj.ComponentName, "Begin") {
+			continue
+		}
+		reference, _ := comp.Obj.Params["upload_reference"].(string)
+		var extensions []string
+		if raw, ok := comp.Obj.Params["upload_reference_extensions"].([]any); ok {
+			for _, value := range raw {
+				if ext, ok := value.(string); ok {
+					extensions = append(extensions, strings.ToLower(strings.TrimPrefix(strings.TrimSpace(ext), ".")))
+				}
+			}
+		}
+		return strings.TrimSpace(reference), extensions
+	}
+	return "", nil
 }
 
 func beginLayoutRecognize(c *canvas.Canvas) string {

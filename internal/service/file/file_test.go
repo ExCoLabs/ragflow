@@ -309,6 +309,43 @@ func TestFileService_ParseAgentUploads_TextAndImageInRequestOrder(t *testing.T) 
 	}
 }
 
+func TestFileService_ReferenceAgentUploads_NamesFilesInsteadOfParsingThem(t *testing.T) {
+	ctx := permission.WithIdentity(t.Context(), "user-1", "")
+	memory := storage.NewMemoryStorage()
+	for id, data := range map[string]string{"image-id": "png", "text-id": "uploaded text"} {
+		if err := memory.Put(ctx, "user-1-downloads", id, []byte(data)); err != nil {
+			t.Fatalf("put %s: %v", id, err)
+		}
+	}
+	factory := storage.GetStorageFactory()
+	originalStorage := factory.GetStorage()
+	factory.SetStorage(memory)
+	t.Cleanup(func() { factory.SetStorage(originalStorage) })
+
+	// pdf-id is not in storage: a referenced upload is never read here. A type outside the
+	// list is parsed as before, in its place in the request order.
+	contents, uploads, err := testFileService().ReferenceAgentUploads(ctx, []map[string]interface{}{
+		{"id": "pdf-id", "name": "List.PDF", "mime_type": "application/pdf", "created_by": "user-1", "size": float64(1234)},
+		{"id": "text-id", "name": "notes.txt", "mime_type": "text/plain", "created_by": "user-1"},
+		{"id": "image-id", "name": "photo.png", "mime_type": "image/png", "created_by": "user-1"},
+	}, "Attached: Upload:\\{name} ({size} B)", []string{"pdf"}, "Plain Text")
+	if err != nil {
+		t.Fatalf("ReferenceAgentUploads: %v", err)
+	}
+	if len(contents) != 3 || contents[0] != "Attached: Upload:\\List.PDF (1234 B)" ||
+		!strings.Contains(contents[1], "uploaded text") || contents[2] != "data:image/png;base64,cG5n" {
+		t.Fatalf("unexpected contents: %q", contents)
+	}
+	if len(uploads) != 1 || uploads[0]["id"] != "pdf-id" || uploads[0]["size"] != int64(1234) {
+		t.Fatalf("unexpected uploads: %v", uploads)
+	}
+	if _, _, err := testFileService().ReferenceAgentUploads(ctx, []map[string]interface{}{
+		{"id": "x", "name": "other.pdf", "mime_type": "application/pdf", "created_by": "user-2"},
+	}, "ref", []string{"pdf"}, ""); err == nil {
+		t.Fatal("another user's upload must be rejected")
+	}
+}
+
 func TestFileService_ParseAgentUploads_RejectsVideoWithImageMime(t *testing.T) {
 	ctx := permission.WithIdentity(t.Context(), "user-1", "")
 	memory := storage.NewMemoryStorage()
