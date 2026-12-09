@@ -317,17 +317,26 @@ func TestBuildAgentInputMessagesZeroWindowDisablesHistory(t *testing.T) {
 	}
 }
 
-func TestBuildAgentInputMessagesReplacesTrailingUserLikePython(t *testing.T) {
+func TestBuildAgentInputMessagesKeepsUnansweredPreviousInput(t *testing.T) {
 	state := runtime.NewCanvasState("run-agent-trailing-user", "task-agent-trailing-user")
 	state.AppendHistory("user", "unanswered previous input")
-	state.AppendCurrentUser("current question")
+	state.AppendCurrentUser("try again")
 	ctx := runtime.WithState(t.Context(), state)
 
 	messages := buildAgentInputMessages(ctx, AgentParam{
-		UserPrompt:               "current question",
+		UserPrompt:               "try again",
 		MessageHistoryWindowSize: 12,
 	})
-	if len(messages) != 1 || messages[0].Content != "current question" {
-		t.Fatalf("messages = %#v, want trailing user replaced by current prompt", messages)
+	if len(messages) != 3 {
+		t.Fatalf("message count = %d, want the unanswered input, a note and the current prompt", len(messages))
+	}
+	if messages[0].Role != schema.User || messages[0].Content != "unanswered previous input" {
+		t.Fatalf("unanswered input lost: %#v", messages[0])
+	}
+	if messages[1].Role != schema.Assistant || messages[1].Content != unansweredTurnNote {
+		t.Fatalf("missing note between two user turns: %#v", messages[1])
+	}
+	if messages[2].Role != schema.User || messages[2].Content != "try again" {
+		t.Fatalf("current prompt = %#v", messages[2])
 	}
 }
