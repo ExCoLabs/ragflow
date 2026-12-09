@@ -2546,8 +2546,8 @@ func (s *AgentService) buildRunFunc(canvasID string, versionRow *entity.UserCanv
 			var files []string
 			var uploads []map[string]interface{}
 			var ferr error
-			if reference := beginUploadReference(c); reference != "" {
-				files, uploads, ferr = fileSvc.ReferenceAgentUploads(ctx, rawFiles, reference)
+			if reference, extensions := beginUploadReference(c); reference != "" {
+				files, uploads, ferr = fileSvc.ReferenceAgentUploads(ctx, rawFiles, reference, extensions, beginLayoutRecognize(c))
 			} else {
 				files, ferr = fileSvc.ParseAgentUploads(ctx, rawFiles, beginLayoutRecognize(c))
 			}
@@ -2850,20 +2850,29 @@ func (s *AgentService) buildRunFunc(canvasID string, versionRow *entity.UserCanv
 	}
 }
 
-// beginUploadReference is Begin's upload_reference: when set, uploads are not parsed into the
-// prompt; each becomes this text ({name}, {size}) and the agent's tools read the file themselves.
-func beginUploadReference(c *canvas.Canvas) string {
+// beginUploadReference is Begin's upload_reference and upload_reference_extensions: uploads of
+// those types are not parsed into the prompt; each becomes the reference text ({name}, {size})
+// and the agent's tools read the file themselves.
+func beginUploadReference(c *canvas.Canvas) (string, []string) {
 	if c == nil {
-		return ""
+		return "", nil
 	}
 	for _, comp := range c.Components {
 		if !strings.EqualFold(comp.Obj.ComponentName, "Begin") {
 			continue
 		}
 		reference, _ := comp.Obj.Params["upload_reference"].(string)
-		return strings.TrimSpace(reference)
+		var extensions []string
+		if raw, ok := comp.Obj.Params["upload_reference_extensions"].([]any); ok {
+			for _, value := range raw {
+				if ext, ok := value.(string); ok {
+					extensions = append(extensions, strings.ToLower(strings.TrimPrefix(strings.TrimSpace(ext), ".")))
+				}
+			}
+		}
+		return strings.TrimSpace(reference), extensions
 	}
-	return ""
+	return "", nil
 }
 
 func beginLayoutRecognize(c *canvas.Canvas) string {
