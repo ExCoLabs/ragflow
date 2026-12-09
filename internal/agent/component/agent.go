@@ -827,6 +827,8 @@ func scanAllStreamForToolCall(ctx context.Context, stream *schema.StreamReader[*
 // canvas service appends it to state before invoking the workflow. Uploaded
 // files from sys.files are folded into that user prompt (file texts merged,
 // images attached as multi-modal content parts).
+const unansweredTurnNote = "[No answer was given to the previous message: the run failed or was interrupted.]"
+
 func buildAgentInputMessages(ctx context.Context, p AgentParam) []*schema.Message {
 	var state *runtime.CanvasState
 	if s, err := runtime.GetStateFromContext(ctx); err == nil && s != nil {
@@ -869,10 +871,12 @@ func buildAgentInputMessages(ctx context.Context, p AgentParam) []*schema.Messag
 		messages = prependHistory(messages, state.SnapshotPriorHistory(), priorLimit)
 	}
 	if len(messages) > 0 && messages[len(messages)-1].Role == current.Role {
-		messages[len(messages)-1] = current
-	} else {
-		messages = append(messages, current)
+		// A failed or cancelled run leaves its question unanswered in the
+		// history. Python replaces it with the current prompt, so "try again"
+		// reached the model with nothing to retry.
+		messages = append(messages, schema.Message{Role: schema.Assistant, Content: unansweredTurnNote})
 	}
+	messages = append(messages, current)
 
 	input := make([]*schema.Message, len(messages))
 	for i := range messages {
