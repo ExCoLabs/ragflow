@@ -18,9 +18,11 @@ package component
 
 import (
 	"encoding/json"
+	"fmt"
 
 	"github.com/cloudwego/eino/schema"
 
+	"ragflow/internal/agent/chat"
 	"ragflow/internal/tokenizer"
 )
 
@@ -127,4 +129,52 @@ func truncateToolContent(content string, limit int) string {
 		return content
 	}
 	return tokenizer.TrimContentToTokenLimit(content, limit) + "\n[truncated]"
+}
+
+// agentAttachmentFloorTokens keeps the head of every uploaded file (its
+// "File: <name>" header and first lines) even when the prompt has no room left.
+const agentAttachmentFloorTokens = 256
+
+// agentAttachmentBudget returns the tokens uploaded file texts may take in the
+// user message: half of what the context window leaves after the output
+// reservation, the prompts and the history. The other half stays for tool
+// schemas and tool results; fitToolResultMessages never shrinks the user
+// message, so an oversized upload would otherwise fail every round at the
+// provider.
+func agentAttachmentBudget(p AgentParam, history []schema.Message) int {
+	free := chat.ContextFitBudget(p.contextLength) - agentOutputReserve(p.MaxTokens) -
+		tokenizer.NumTokensFromString(p.SystemPrompt) - tokenizer.NumTokensFromString(p.UserPrompt)
+	for _, m := range history {
+		free -= tokenizer.NumTokensFromString(m.Content)
+	}
+	return max(free/2, 0)
+}
+
+// fitAttachmentTexts truncates uploaded file texts to budget tokens in total,
+// proportionally to their size, so one long file cannot push the others out.
+// A truncated text ends with a note the model is told to pass on, because an
+// answer drawn from part of a file must not read as if it covered all of it.
+func fitAttachmentTexts(texts []string, budget int) []string {
+	sizes := make([]int, len(texts))
+	total := 0
+	for i, t := range texts {
+		sizes[i] = tokenizer.NumTokensFromString(t)
+		total += sizes[i]
+	}
+	if total <= budget {
+		return texts
+	}
+	out := make([]string, len(texts))
+	for i, t := range texts {
+		limit := max(budget*sizes[i]/total, agentAttachmentFloorTokens)
+		if sizes[i] <= limit {
+			out[i] = t
+			continue
+		}
+		out[i] = tokenizer.TrimContentToTokenLimit(t, limit) + fmt.Sprintf(
+			"\n[ATTACHMENT TRUNCATED: the file is too long for the model context; only the first %d%% of its text is shown above. "+
+				"Tell the user that the answer covers only this part of the file.]",
+			max(limit*100/sizes[i], 1))
+	}
+	return out
 }

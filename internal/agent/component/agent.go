@@ -841,12 +841,23 @@ func buildAgentInputMessages(ctx context.Context, p AgentParam) []*schema.Messag
 	// The {sys.files} placeholder, when present, has already been resolved
 	// by ResolveTemplate upstream in invokeNow, so injection here is
 	// unconditional — same effective behavior as the LLM component.
+	messages := []schema.Message{}
+	if p.MessageHistoryWindowSize > 0 && state != nil {
+		// Python takes the last 2*N entries from history, which already
+		// contains the current user input, and then removes that final
+		// entry before formatting the configured prompt.
+		priorLimit := p.MessageHistoryWindowSize*2 - 1
+		messages = prependHistory(messages, state.SnapshotPriorHistory(), priorLimit)
+	}
 	userText := p.UserPrompt
 	var images []string
 	if state != nil {
 		var texts []string
 		texts, images = collectSysFiles(state)
 		if len(texts) > 0 {
+			if p.contextLength > 0 {
+				texts = fitAttachmentTexts(texts, agentAttachmentBudget(p, messages))
+			}
 			joined := strings.Join(texts, "\n\n")
 			if userText != "" {
 				userText += "\n\n" + joined
@@ -859,14 +870,6 @@ func buildAgentInputMessages(ctx context.Context, p AgentParam) []*schema.Messag
 	current := schema.Message{Role: schema.User, Content: userText}
 	if len(images) > 0 {
 		current = userMessageWithImages(userText, images)
-	}
-	messages := []schema.Message{}
-	if p.MessageHistoryWindowSize > 0 && state != nil {
-		// Python takes the last 2*N entries from history, which already
-		// contains the current user input, and then removes that final
-		// entry before formatting the configured prompt.
-		priorLimit := p.MessageHistoryWindowSize*2 - 1
-		messages = prependHistory(messages, state.SnapshotPriorHistory(), priorLimit)
 	}
 	if len(messages) > 0 && messages[len(messages)-1].Role == current.Role {
 		messages[len(messages)-1] = current
