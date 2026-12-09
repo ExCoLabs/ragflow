@@ -15,6 +15,7 @@ import (
 	"ragflow/internal/permission"
 	"ragflow/internal/storage"
 	"ragflow/internal/utility"
+	"strconv"
 	"strings"
 )
 
@@ -229,6 +230,64 @@ func (s *FileService) ParseAgentUploads(ctx context.Context, fileDicts []map[str
 		contents = append(contents, content)
 	}
 	return contents, nil
+}
+
+// ReferenceAgentUploads is ParseAgentUploads for agents whose tools read uploads themselves:
+// images still go to the model, every other upload becomes `reference` with {name} and {size}
+// filled in, plus a descriptor the run keeps in sys.uploads for those tools. Nothing is parsed,
+// so a 300-page PDF neither delays the run nor has to fit the context window.
+func (s *FileService) ReferenceAgentUploads(ctx context.Context, fileDicts []map[string]interface{}, reference string) ([]string, []map[string]interface{}, error) {
+	userID := permission.UserIDFromContext(ctx)
+	if userID == "" {
+		return nil, nil, permission.ErrUnauthenticated
+	}
+	contents := make([]string, 0, len(fileDicts))
+	uploads := make([]map[string]interface{}, 0, len(fileDicts))
+	var images []map[string]interface{}
+	for i, fd := range fileDicts {
+		id, _ := fd["id"].(string)
+		name, _ := fd["name"].(string)
+		mimeType, _ := fd["mime_type"].(string)
+		createdBy, _ := fd["created_by"].(string)
+		if id == "" || name == "" || createdBy == "" {
+			return nil, nil, fmt.Errorf("file %d: id, name, and created_by are required", i)
+		}
+		if createdBy != userID {
+			return nil, nil, fmt.Errorf("file %q: created_by does not match the current user", name)
+		}
+		mediaType := strings.ToLower(strings.TrimSpace(strings.Split(mimeType, ";")[0]))
+		if strings.HasPrefix(mediaType, "image/") && !utility.IsVideoFilename(name) {
+			images = append(images, fd)
+			continue
+		}
+		size := uploadSize(fd["size"])
+		contents = append(contents, strings.NewReplacer("{name}", name, "{size}", strconv.FormatInt(size, 10)).Replace(reference))
+		uploads = append(uploads, map[string]interface{}{"id": id, "name": name, "size": size, "created_by": createdBy})
+	}
+	if len(images) > 0 {
+		inlined, err := s.ParseAgentUploads(ctx, images, "")
+		if err != nil {
+			return nil, nil, err
+		}
+		contents = append(contents, inlined...)
+	}
+	return contents, uploads, nil
+}
+
+// uploadSize reads the size of a descriptor that came from JSON or from a restored state.
+func uploadSize(value interface{}) int64 {
+	switch n := value.(type) {
+	case float64:
+		return int64(n)
+	case int64:
+		return n
+	case int:
+		return int64(n)
+	case json.Number:
+		size, _ := n.Int64()
+		return size
+	}
+	return 0
 }
 
 func parseAgentUploadContent(ctx context.Context, filename string, data []byte, layoutRecognize string) (string, error) {

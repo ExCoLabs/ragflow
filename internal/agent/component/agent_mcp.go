@@ -18,6 +18,7 @@ package component
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -34,6 +35,7 @@ import (
 	mcpclient "ragflow/internal/mcp/client"
 	"ragflow/internal/permission"
 	servercfg "ragflow/internal/server"
+	"ragflow/internal/storage"
 )
 
 // buildAgentMCPTools binds the saved tool selection to servers the canvas can use.
@@ -117,6 +119,11 @@ func buildAgentMCPTools(ctx context.Context, db *gorm.DB, raw any, timeout time.
 		variables["sys_user_id"] = userID
 		variables["sys_canvas_id"] = canvasID
 		variables["sys_session_id"] = sessionID
+		uploads, err := uploadsVariable(ctx, state, userID)
+		if err != nil {
+			return nil, fmt.Errorf("MCP server %q: %w", selection.ID, err)
+		}
+		variables["sys_uploads"] = uploads
 		allowPrivateHosts := servercfg.MCPAllowPrivateHosts()
 		for _, name := range slices.Sorted(maps.Keys(selection.Tools)) {
 			descriptor := selection.Tools[name]
@@ -131,4 +138,51 @@ func buildAgentMCPTools(ctx context.Context, db *gorm.DB, raw any, timeout time.
 		}
 	}
 	return tools, nil
+}
+
+// uploadLinkTTL outlives the longest agent run; the links die with it, not with the session.
+const uploadLinkTTL = time.Hour
+
+// uploadsVariable is ${sys_uploads}: base64url JSON [{name, size, url}] of this run's uploads
+// (sys.uploads, set when Begin has upload_reference), empty when there are none. Base64 because
+// file names are not header-safe.
+func uploadsVariable(ctx context.Context, state *runtime.CanvasState, userID string) (string, error) {
+	raw, _ := state.GetSys("uploads")
+	var uploads []map[string]interface{}
+	switch values := raw.(type) {
+	case []map[string]interface{}:
+		uploads = values
+	case []any:
+		for _, value := range values {
+			if upload, ok := value.(map[string]interface{}); ok {
+				uploads = append(uploads, upload)
+			}
+		}
+	}
+	if len(uploads) == 0 {
+		return "", nil
+	}
+	store := storage.GetStorageFactory().GetStorage()
+	if store == nil {
+		return "", fmt.Errorf("storage not initialized")
+	}
+	links := make([]map[string]interface{}, 0, len(uploads))
+	for _, upload := range uploads {
+		id, _ := upload["id"].(string)
+		name, _ := upload["name"].(string)
+		createdBy, _ := upload["created_by"].(string)
+		if id == "" || createdBy != userID {
+			return "", fmt.Errorf("upload %q does not belong to the current user", name)
+		}
+		url, err := store.GetPresignedURL(ctx, createdBy+"-downloads", id, uploadLinkTTL)
+		if err != nil {
+			return "", fmt.Errorf("upload %q: presign: %w", name, err)
+		}
+		links = append(links, map[string]interface{}{"name": name, "size": upload["size"], "url": url})
+	}
+	encoded, err := json.Marshal(links)
+	if err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(encoded), nil
 }

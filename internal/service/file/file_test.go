@@ -309,6 +309,38 @@ func TestFileService_ParseAgentUploads_TextAndImageInRequestOrder(t *testing.T) 
 	}
 }
 
+func TestFileService_ReferenceAgentUploads_NamesFilesInsteadOfParsingThem(t *testing.T) {
+	ctx := permission.WithIdentity(t.Context(), "user-1", "")
+	memory := storage.NewMemoryStorage()
+	if err := memory.Put(ctx, "user-1-downloads", "image-id", []byte("png")); err != nil {
+		t.Fatalf("put image: %v", err)
+	}
+	factory := storage.GetStorageFactory()
+	originalStorage := factory.GetStorage()
+	factory.SetStorage(memory)
+	t.Cleanup(func() { factory.SetStorage(originalStorage) })
+
+	// pdf-id is not in storage: a referenced upload is never read here.
+	contents, uploads, err := testFileService().ReferenceAgentUploads(ctx, []map[string]interface{}{
+		{"id": "pdf-id", "name": "list.pdf", "mime_type": "application/pdf", "created_by": "user-1", "size": float64(1234)},
+		{"id": "image-id", "name": "photo.png", "mime_type": "image/png", "created_by": "user-1"},
+	}, "Attached: Upload:\\{name} ({size} B)")
+	if err != nil {
+		t.Fatalf("ReferenceAgentUploads: %v", err)
+	}
+	if len(contents) != 2 || contents[0] != "Attached: Upload:\\list.pdf (1234 B)" || contents[1] != "data:image/png;base64,cG5n" {
+		t.Fatalf("unexpected contents: %q", contents)
+	}
+	if len(uploads) != 1 || uploads[0]["id"] != "pdf-id" || uploads[0]["size"] != int64(1234) {
+		t.Fatalf("unexpected uploads: %v", uploads)
+	}
+	if _, _, err := testFileService().ReferenceAgentUploads(ctx, []map[string]interface{}{
+		{"id": "x", "name": "other.pdf", "mime_type": "application/pdf", "created_by": "user-2"},
+	}, "ref"); err == nil {
+		t.Fatal("another user's upload must be rejected")
+	}
+}
+
 func TestFileService_ParseAgentUploads_RejectsVideoWithImageMime(t *testing.T) {
 	ctx := permission.WithIdentity(t.Context(), "user-1", "")
 	memory := storage.NewMemoryStorage()
